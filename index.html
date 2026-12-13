@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Clip Campaign Bot</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <div class="card login-card">
+      <h1>Clip Campaign Bot</h1>
+      <p class="muted">Private dashboard. Only the owner's email can sign in.</p>
+      <form id="login-form">
+        <input id="login-email" type="email" autocomplete="username" placeholder="Email" required>
+        <input id="login-password" type="password" autocomplete="current-password" placeholder="Password" required>
+        <button class="btn primary" type="submit">Sign in</button>
+        <p id="login-msg" class="muted"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand">Clip Campaign Bot</div>
+      <div id="top-flags"></div>
+    </header>
+    <main id="main"></main>
+    <nav class="tabs" id="tabs">
+      <a href="#/home" data-tab="home">Home</a>
+      <a href="#/queue" data-tab="queue">Clips</a>
+      <a href="#/posts" data-tab="posts">Posted</a>
+      <a href="#/campaigns" data-tab="campaigns">Campaigns</a>
+      <a href="#/more" data-tab="more">More</a>
+    </nav>
+  </div>
+  <div id="toasts"></div>
+
+  <script src="config.js"></script>
+  <script src="vendor/supabase.umd.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

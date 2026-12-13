@@ -1,0 +1,1 @@
+Private dashboard for Clip Campaign Bot. Sign-in required; data is protected by Supabase Row Level Security.
