@@ -27,6 +27,11 @@ const money = (v) => v === null || v === undefined ? "-" : "$" + Number(v).toLoc
 const money2 = (v) => "$" + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tokens = (n) => { n = Number(n || 0); return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n); };
 const when = (ts) => ts ? new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+const ago = (ts) => {
+  if (!ts) return "";
+  const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
 const mins = (s) => s === null || s === undefined ? "" : `${Math.floor(Math.abs(s) / 60)}:${String(Math.floor(Math.abs(s) % 60)).padStart(2, "0")}`;
 function toast(msg, kind = "") {
   const t = h("div", { class: `toast ${kind}` }, msg);
@@ -134,58 +139,27 @@ function attentionList(items) {
         when.textContent = left >= 0 ? `${mins(left)} left to submit` : `Late by ${mins(left)}`; };
       tick(); const t = setInterval(() => { if (!document.body.contains(when)) clearInterval(t); else tick(); }, 1000);
     }
-    return h("a", { href: a.href, class: a.level },
+    const ext = /^https?:/.test(a.href);
+    return h("a", { href: a.href, class: a.level, target: ext ? "_blank" : null, rel: ext ? "noopener" : null },
       h("span", { class: "n" }, a.count ?? "!"), h("span", {}, a.text, when), h("span", { class: "go" }, "›"));
   }));
 }
 
-function lastDays(n) {
-  const out = [];
-  for (let i = n - 1; i >= 0; i--) {
-    const d = new Date(); d.setDate(d.getDate() - i);
-    out.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
-      label: d.toLocaleDateString([], { weekday: "narrow" }), long: d.toLocaleDateString([], { weekday: "short", day: "numeric" }) });
-  }
-  return out;
-}
-
 function claudeCard(m) {
-  const b = m.balance;
-  const form = h("form", { class: "row balance-form", hidden: !!b, onsubmit: (e) => {
-    e.preventDefault();
-    const v = Number(input.value);
-    if (!input.value || !(v >= 0)) { toast("Type the dollar amount the Claude Console shows", "bad"); return; }
-    act(e.submitter, "setting", { key: "claude_balance", value: v }, "Balance saved");
-  } });
-  const input = h("input", { type: "number", step: "0.01", min: 0, placeholder: "e.g. 25.00", style: "max-width:160px", "aria-label": "Claude balance in dollars" });
-  form.append(input, h("button", { class: "btn primary", type: "submit" }, "Save balance"));
   const cap = Number(m.cap) || 0;
   const pct = cap ? Math.min(100, (m.today / cap) * 100) : 0;
-  const days = lastDays(7);
-  const byDay = Object.fromEntries((m.last7 || []).map((x) => [x.day, x.cost]));
-  const max = Math.max(0.0001, ...days.map((x) => byDay[x.key] || 0));
   return h("section", { class: "card" },
     h("div", { class: "row between" }, h("h2", { style: "margin:0" }, "Claude"),
-      h("a", { class: "small", href: "https://platform.claude.com/", target: "_blank", rel: "noopener" }, "Open Console")),
-    b ? h("div", { style: "margin-top:12px" },
-        h("div", { class: "hero-num" }, money2(b.left), h("small", {}, "left")),
-        h("div", { class: "small muted" }, `You entered ${money2(b.entered)} on ${when(b.entered_at)}. The bot has spent ${money2(b.spent_since)} since.` +
-          (b.days_left !== null ? ` At this pace that lasts about ${b.days_left} days.` : "")),
-        h("button", { class: "btn ghost sm", style: "margin-top:8px", onclick: () => { form.hidden = !form.hidden; } }, "Update balance"))
-      : h("div", { style: "margin-top:12px" }, h("div", { class: "small muted" },
-          "Type the credit balance from the Claude Console (Billing page). The site then counts it down as the bot spends.")),
-    form,
-    h("div", { style: "margin-top:20px" },
-      h("div", { class: "row between small" }, h("span", {}, "Today"), h("span", { class: "num" }, `${money2(m.today)} of ${money2(cap)} daily cap`)),
-      h("div", { class: `meter ${pct >= 90 ? "hot" : ""}`, role: "meter", "aria-valuenow": m.today, "aria-valuemax": cap, "aria-label": "Claude spend today" },
-        h("i", { style: `width:${pct}%` }))),
-    h("div", { class: "bars", role: "img", "aria-label": "Claude spend per day, last 7 days" }, days.map((x, i) =>
-      h("div", { class: i === 6 ? "today" : "", "data-tip": `${x.long}: ${money2(byDay[x.key] || 0)}` },
-        h("i", { style: `height:${((byDay[x.key] || 0) / max) * 100}%` })))),
-    h("div", { class: "bar-days" }, days.map((x) => h("span", {}, x.label))),
-    h("div", { class: "facts" },
-      h("div", {}, h("b", {}, tokens(m.tokens_today)), h("span", {}, `tokens today, ${m.calls_today} calls`)),
-      h("div", {}, h("b", {}, money2(m.month)), h("span", {}, `this month, ${tokens(m.tokens_month)} tokens`))));
+      h("a", { class: "small", href: "https://platform.claude.com/settings/billing", target: "_blank", rel: "noopener" }, "Console")),
+    h("div", { class: "hero-num", style: "margin-top:12px" }, money2(m.today), h("small", {}, "today")),
+    h("div", { class: `meter ${pct >= 90 ? "hot" : ""}`, role: "meter", "aria-valuenow": m.today, "aria-valuemax": cap, "aria-label": "Claude spend today" },
+      h("i", { style: `width:${pct}%` })),
+    h("div", { class: "small muted", style: "margin-top:8px" },
+      `of ${money2(cap)} a day. ${money2(m.month)} this month, ${tokens(m.tokens_today)} tokens today.`),
+    m.credit_out_since
+      ? h("div", { class: "row", style: "margin-top:12px" }, pill("Credit used up", "bad"),
+          h("span", { class: "small" }, "Top up in the Console. The bot notices by itself."))
+      : null);
 }
 
 function systemCard(d) {
@@ -197,7 +171,9 @@ function systemCard(d) {
           if (d.dry_run && !confirm("Turn test mode OFF? Approved clips will then be posted for real.")) return;
           act(e.currentTarget, "setting", { key: "dry_run", value: !d.dry_run }, "Saved");
         } }, d.dry_run ? "Go live" : "Back to test"))),
-      h("div", {}, h("span", {}, "PostPeer credits"), h("b", {}, d.postpeer_credits ?? "?")),
+      h("div", {}, h("span", {}, "PostPeer credits"), d.postpeer_credits
+        ? h("span", {}, h("b", {}, d.postpeer_credits.left), h("span", { class: "small muted" }, `  checked ${ago(d.postpeer_credits.checked_at)}`))
+        : h("span", { class: "small muted" }, "first check soon")),
       h("div", {}, h("span", {}, "Campaigns joined"), h("b", {}, d.campaigns.joined || 0)),
       h("div", {}, h("span", {}, "Health checks"), bad.length ? pill(`${bad.length} failing`, "bad") : pill(`All ${d.canaries.length} OK`, "ok"))),
     h("details", { style: "margin-top:10px" }, h("summary", {}, "Details and recent alerts"),
@@ -231,71 +207,72 @@ function topFlags(d) {
 
 function head(title, sub) { return h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", {}, sub) : null); }
 
+let clipAt = 0;   // which clip to show; stays put after approve/reject so the next one slides in
+const REJECT_REASONS = ["Boring", "Bad cut", "Wrong moment", "Text is off", "Not for this campaign"];
+
 pages.queue = async (main) => {
   const d = await view("queue");
-  main.append(head("Clips", "Watch each clip, then approve or reject it. Rejecting with a reason teaches the bot."));
-  if (!d.edits.length) { main.append(h("div", { class: "empty" }, h("b", {}, "No clips waiting."), "New clips appear here after the bot renders them.")); return; }
-  for (const e of d.edits) main.append(await clipCard(e, d.accounts));
+  const todo = d.edits.filter((e) => ["rendered", "ready", "blocked"].includes(e.status));
+  const done = d.edits.filter((e) => e.status === "approved");
+  main.append(head("Clips"));
+  if (!todo.length) main.append(h("div", { class: "empty card" }, h("b", {}, "All reviewed."), "New clips show up here by themselves."));
+  else {
+    clipAt = Math.min(clipAt, todo.length - 1);
+    main.append(await clipCard(todo[clipAt], d.accounts, clipAt, todo.length));
+  }
+  if (done.length) main.append(h("details", { class: "card" }, h("summary", {}, `Approved, waiting to post (${done.length})`),
+    done.map((e) => h("div", { class: "row between", style: "margin-top:10px" },
+      h("span", { class: "small" }, e.campaign_title || e.campaign_id),
+      h("span", { class: "row" }, e.posts.map((p) => h("span", { class: "row" },
+        pill(`${p.platform} ${p.state}`, p.state === "posted" ? "ok" : p.state === "failed" ? "bad" : ""),
+        p.state === "queued" && !p.post_now ? h("button", { class: "btn sm", onclick: (ev) =>
+          act(ev.currentTarget, "post_now", { post_id: p.id }, "Released") }, "Post now") : null,
+        p.state === "queued" ? h("button", { class: "btn sm ghost", onclick: (ev) =>
+          act(ev.currentTarget, "cancel_post", { post_id: p.id }, "Cancelled") }, "Cancel") : null)))))));
 };
 
-function checkList(comp) {
-  const shown = comp.checks.filter((c) => c.status !== "pass");
-  const passed = comp.checks.length - shown.length;
-  return h("div", {}, h("div", { class: "row" }, comp.passed ? pill("Ready to post", "ok") : pill("Blocked", "bad"),
-      h("span", { class: "small muted" }, `${passed} of ${comp.checks.length} checks passed`)),
-    shown.length ? h("ul", { class: "checks" }, shown.map((c) =>
-      h("li", { class: c.status }, (c.status === "fail" ? "Fails: " : "Check: ") + c.label + (c.detail ? ` (${c.detail})` : "")))) : null,
-    h("details", {}, h("summary", { class: "small" }, "All checks"), h("ul", { class: "checks" }, comp.checks.map((c) =>
-      h("li", { class: c.status }, (c.status === "pass" ? "OK: " : c.status === "fail" ? "Fails: " : "Check: ") + c.label)))));
-}
-
-async function clipCard(e, accounts) {
+async function clipCard(e, accounts, i, total) {
   const comp = e.compliance;
+  const blocked = comp && !comp.passed;
+  const firstFail = blocked ? comp.checks.find((c) => c.status === "fail") : null;
   const url = await previewUrl(e.preview);
-  const caption = h("textarea", { rows: 5 }, e.caption || "");
+  const caption = h("textarea", { rows: 4 }, e.caption || "");
   const hook = h("input", { value: e.hook || "" });
   const ctx = h("input", { value: e.context_line || "" });
   const picks = accounts.filter((a) => a.enabled).map((a) =>
-    h("label", { class: "row" }, h("input", { type: "checkbox", value: a.id, checked: a.platform !== "youtube" || true }),
-      `${a.platform} ${a.username}`, a.native_english_pct === null ? pill("audience % missing", "warn") : pill(`${a.native_english_pct}% EN`)));
-  const reason = h("input", { placeholder: "Why reject? (helps the bot learn)" });
-  const chosen = () => picks.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
-  const editable = ["rendered", "ready", "blocked"].includes(e.status);
-  const prov = e.provenance || {};
-  return h("div", { class: "card" },
-    h("div", { class: "row between" },
-      h("a", { href: e.campaign_url, target: "_blank", rel: "noopener" }, e.campaign_title || e.campaign_id),
-      editable ? null : pill(e.status, e.status === "approved" ? "ok" : "")),
-    h("div", { class: "meta" }, `${prov.channel || ""} on ${prov.platform || "?"}, ` +
-      `${Math.round(prov.start_s || 0)}-${Math.round(prov.end_s || 0)}s, ${Math.round(e.duration_s || 0)} s long`),
-    h("div", { class: "clip" },
-      url ? h("video", { src: url, controls: true, playsinline: true, preload: "metadata" }) : h("div", { class: "muted" }, "No preview"),
-      h("div", {},
-        comp ? checkList(comp) : h("div", { class: "muted" }, "Not checked yet."),
-        editable ? h("div", {},
-          h("label", {}, "Caption"), caption,
-          h("label", {}, "Post to"), ...picks,
-          h("div", { class: "actions" },
-            h("button", { class: "btn primary", disabled: comp && !comp.passed, onclick: (ev) =>
-              act(ev.target, "approve", { edit_id: e.id, account_ids: chosen(), caption: caption.value }, "Approved") }, "Approve"),
-            h("button", { class: "btn", disabled: comp && !comp.passed, onclick: (ev) =>
-              act(ev.target, "approve", { edit_id: e.id, account_ids: chosen(), caption: caption.value, post_now: true },
-                "Approved: posts go out on the next run") }, "Approve and post now")),
-          h("div", { class: "row", style: "margin-top:12px" }, reason,
-            h("button", { class: "btn danger", onclick: (ev) =>
-              act(ev.target, "reject", { edit_id: e.id, reason: reason.value || "no reason" }, "Rejected") }, "Reject")),
-          h("details", { style: "margin-top:14px" }, h("summary", {}, "Change the text on the video"),
-            h("label", {}, "Hook (first 2 seconds)"), hook, h("label", {}, "Context line"), ctx,
-            h("div", { class: "row", style: "margin-top:10px" },
-              h("button", { class: "btn", onclick: (ev) => act(ev.target, "edit_caption", { edit_id: e.id, caption: caption.value }, "Caption saved") }, "Save caption only"),
-              h("button", { class: "btn", onclick: (ev) => act(ev.target, "rerender",
-                { edit_id: e.id, hook: hook.value, context_line: ctx.value }, "Will re-render on the next run") }, "Re-render")))) 
-        : h("div", {}, h("h3", {}, "Posts"), e.posts.map((p) => h("div", { class: "row" },
-            pill(p.platform), pill(p.state, p.state === "posted" ? "ok" : p.state === "failed" ? "bad" : ""),
-            p.state === "queued" && !p.post_now ? h("button", { class: "btn", onclick: (ev) =>
-              act(ev.target, "post_now", { post_id: p.id }, "Released") }, "Post now") : null,
-            p.state === "queued" ? h("button", { class: "btn danger", onclick: (ev) =>
-              act(ev.target, "cancel_post", { post_id: p.id }, "Cancelled") }, "Cancel") : null))))));
+    h("label", { class: "row" }, h("input", { type: "checkbox", value: a.id, checked: true }), `${a.platform} ${a.username}`));
+  const chosen = () => picks.map((l) => l.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
+  const go = (n) => { clipAt = (i + n + total) % total; route(); };
+  const reasons = h("div", { class: "chips", hidden: true }, REJECT_REASONS.map((r) =>
+    h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "reject", { edit_id: e.id, reason: r }, "Rejected") }, r)));
+  return h("section", { class: "card clip-one" },
+    h("div", { class: "clip-head" },
+      h("a", { class: "small", href: e.campaign_url, target: "_blank", rel: "noopener" }, e.campaign_title || e.campaign_id),
+      total > 1 ? h("span", { class: "clip-nav" },
+        h("button", { class: "btn sm ghost", "aria-label": "Previous clip", onclick: () => go(-1) }, "‹"),
+        h("span", { class: "small muted num" }, `${i + 1} of ${total}`),
+        h("button", { class: "btn sm ghost", "aria-label": "Next clip", onclick: () => go(1) }, "›")) : null),
+    url ? h("video", { src: url, controls: true, playsinline: true, preload: "metadata" }) : h("div", { class: "empty" }, "No preview"),
+    blocked ? h("div", { class: "row", style: "margin-top:12px" }, pill("Can't post", "bad"),
+      h("span", { class: "small" }, firstFail ? firstFail.label : "a rule check failed")) : null,
+    h("div", { class: "actions big" },
+      h("button", { class: "btn primary", disabled: blocked, onclick: (ev) =>
+        act(ev.currentTarget, "approve", { edit_id: e.id, account_ids: chosen(), caption: caption.value }, "Approved") }, "Approve"),
+      h("button", { class: "btn danger", onclick: () => { reasons.hidden = !reasons.hidden; } }, "Reject")),
+    reasons,
+    h("details", { style: "margin-top:14px" }, h("summary", { class: "small" }, "Edit before posting"),
+      h("label", {}, "Caption"), caption,
+      h("label", {}, "Post to"), ...picks,
+      h("label", {}, "Text at the start"), hook, h("label", {}, "Context line"), ctx,
+      h("div", { class: "row", style: "margin-top:10px" },
+        h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "edit_caption", { edit_id: e.id, caption: caption.value }, "Caption saved") }, "Save caption"),
+        h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "rerender",
+          { edit_id: e.id, hook: hook.value, context_line: ctx.value }, "Will re-render on the next run") }, "Re-render"),
+        h("button", { class: "btn sm", disabled: blocked, onclick: (ev) => act(ev.currentTarget, "approve",
+          { edit_id: e.id, account_ids: chosen(), caption: caption.value, post_now: true }, "Approved: posts on the next run") }, "Approve and post now")),
+      comp ? h("details", { style: "margin-top:10px" }, h("summary", { class: "small" }, `Rule checks (${comp.checks.filter((c) => c.status === "pass").length} of ${comp.checks.length} passed)`),
+        h("ul", { class: "checks" }, comp.checks.map((c) =>
+          h("li", { class: c.status }, (c.status === "pass" ? "OK: " : c.status === "fail" ? "Fails: " : "Check: ") + c.label)))) : null));
 }
 
 pages.posts = async (main) => {

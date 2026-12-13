@@ -210,3 +210,14 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 }
 
 .balance-form { margin-top: 10px; flex-wrap: nowrap; }
+
+/* one clip at a time */
+.clip-one video { display: block; width: 100%; max-height: max(300px, min(68vh, calc(100dvh - 380px))); margin: 10px auto 0; border-radius: 10px; background: #000; aspect-ratio: 9 / 16; object-fit: contain; }
+@media (min-width: 860px) { .clip-one { max-width: 520px; margin-left: auto; margin-right: auto; } details.card { max-width: 520px; margin-left: auto; margin-right: auto; } }
+.actions.big { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-top: 14px; }
+.actions.big .btn { padding: 13px 16px; font-size: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.clip-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.clip-head a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-nav { display: flex; align-items: center; gap: 2px; flex: none; }
+.clip-nav .btn { padding: 4px 10px; }
