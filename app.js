@@ -83,7 +83,7 @@ async function command(kind, payload) {
       return row.result;
     }
   }
-  toast("No answer from your PC. Is it on? Check the \"PC online\" label at the top.", "bad");
+  toast("No answer from your PC. Is it on? Check \"Bot last seen\" at the top.", "bad");
   return null;
 }
 
@@ -184,16 +184,31 @@ function systemCard(d) {
         : h("div", { class: "muted small" }, "No alerts yet.")));
 }
 
+// "Bot last seen": the PC writes a small heartbeat row every two minutes (ccb/sync.py).
+// Green while it is fresh; red once the bot has been silent for 5 minutes or more.
+function seenPill() {
+  const hb = window.__heartbeat;
+  const at = hb ? hb.at : (window.__syncedAt ? new Date(window.__syncedAt).getTime() / 1000 : null);
+  if (!at) return h("span", { id: "seen-pill", class: "pill" }, "Bot not seen yet");
+  const fresh = Date.now() / 1000 - at < 5 * 60;
+  const busy = fresh && hb && hb.busy ? " · working" : "";
+  return h("span", { id: "seen-pill", class: `pill ${fresh ? "ok" : "bad"}` }, `Bot last seen ${ago(at)}${busy}`);
+}
+async function refreshSeen() {
+  if (LOCAL || !sb) return;
+  try {
+    const { data } = await sb.from("ccb_views").select("data").eq("key", "heartbeat").maybeSingle();
+    if (data) window.__heartbeat = data.data;
+  } catch (e) { /* no internet: keep showing the last known time, it ages by itself */ }
+  const old = $("#seen-pill");
+  if (old) old.replaceWith(seenPill());
+}
+
 function topFlags(d) {
   const f = $("#top-flags"); f.replaceChildren();
   if (d.paused) f.append(pill("Paused", "bad"));
   f.append(pill(d.dry_run ? "Test mode" : "Live", d.dry_run ? "warn" : "ok"));
-  if (!LOCAL && window.__syncedAt) {
-    const at = new Date(window.__syncedAt);
-    const online = Date.now() - at.getTime() < 3 * 60 * 1000;   // the PC refreshes about once a minute
-    const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    f.append(online ? pill("PC online", "ok") : pill("PC offline since " + time, "bad"));
-  }
+  if (!LOCAL) f.append(seenPill());
   const badge = (tab, n, urgent) => {
     const a = document.querySelector(`#tabs a[data-tab="${tab}"]`);
     if (!a) return;
@@ -644,5 +659,7 @@ async function start() {
   }
   $("#app").hidden = false;
   route();
+  refreshSeen();
+  setInterval(refreshSeen, 30 * 1000);
 }
 start();
