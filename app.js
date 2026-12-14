@@ -247,42 +247,64 @@ pages.queue = async (main) => {
 
 const TT_PRIVACY_LABEL = { PUBLIC_TO_EVERYONE: "Everyone", MUTUAL_FOLLOW_FRIENDS: "Friends",
   FOLLOWER_OF_CREATOR: "Followers" };
+const PLATFORM_NAME = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube", x: "X" };
+// Platforms where PostPeer cannot set the paid-promotion setting: the bot posts, then Ahmad
+// switches it on in the platform's own app (steps on the Posts page) before he submits the link.
+const MANUAL_NOTE = {
+  instagram: "After posting, you switch on the paid partnership label in the Instagram app. The Posts page shows the taps. Do it before you submit the link.",
+  youtube: "The video is uploaded as private. You switch on paid promotion and make it public in the YouTube app. The Posts page shows the taps.",
+};
 
-// One click from Ahmad posts the clip. TikTok: privacy has NO default, the paid-promotion
-// toggle is on and locked, and TikTok's consent text shows before Post is enabled.
+// One click from Ahmad posts the clip. TikTok: who-can-see has NO default and only offers what
+// TikTok allows the account, the paid-promotion toggle is on and locked, and TikTok's consent
+// text shows before Post is enabled. In test mode nothing is sent unless "for real" is switched
+// on, and then only this one post.
 function postPanel(e, accounts, posting, blocked) {
   // The website shows no video: a clip is first watched and posted on the PC dashboard.
   if (!LOCAL && e.status !== "approved") return h("p", { class: "small muted" },
     "Watch this clip on your PC dashboard to post it (videos stay on your PC).");
-  const ok = (a) => posting.paid_promotion.includes(a.platform);
+  const manual = posting.manual_paid_promotion || [];
+  const ok = (a) => posting.paid_promotion.includes(a.platform) || manual.includes(a.platform);
   const usable = accounts.filter((a) => a.enabled && ok(a));
   const off = accounts.filter((a) => a.enabled && !ok(a));
-  const acc = h("select", {}, usable.map((a) => h("option", { value: a.id }, `${a.platform} ${a.username}`)));
-  const privacy = h("select", { required: true },
+  const acc = h("select", {}, usable.map((a) => h("option", { value: a.id }, `${PLATFORM_NAME[a.platform] || a.platform} ${a.username}`)));
+  const chosen = () => usable.find((a) => a.id === acc.value) || {};
+  const privacy = h("select", { required: true });
+  const fillPrivacy = () => privacy.replaceChildren(
     h("option", { value: "", selected: true, disabled: true }, "Choose who can see this post"),
-    posting.tiktok_privacy.map((v) => h("option", { value: v }, TT_PRIVACY_LABEL[v] || v)));
+    ...(chosen().tiktok_privacy || posting.tiktok_privacy).map((v) => h("option", { value: v }, TT_PRIVACY_LABEL[v] || v)));
+  const real = h("input", { type: "checkbox", style: "flex:none;margin-top:2px" });
   const btn = h("button", { class: "btn primary", disabled: true }, "Post");
-  const isTT = () => (usable.find((a) => a.id === acc.value) || {}).platform === "tiktok";
+  const isTT = () => chosen().platform === "tiktok";
   const tt = h("div", {},
     h("label", {}, "Who can see this post"), privacy,
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: true, disabled: true }),
       "Paid promotion (branded content): always on"),
     h("p", { class: "small" }, "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation."),
-    h("p", { class: "small muted" }, "PostPeer's docs don't say whether its TikTok app is audited. If it isn't, TikTok " +
-      "keeps posts private. Check your first post's visibility on TikTok."));
+    h("p", { class: "small muted" }, "Pick Everyone for a campaign post: only a public post gets views that count."));
+  const note = h("p", { class: "small" });
+  const test = posting.dry_run ? h("div", {},
+    h("label", { class: "row", style: "flex-wrap:nowrap;align-items:flex-start" }, real,
+      h("span", {}, "Post this one for real")),
+    h("div", { class: "small muted" }, "Test mode is on: nothing is sent. Switch this on to really post this one clip. Test mode stays on for everything else.")) : null;
   const sync = () => {
     tt.hidden = !isTT();
+    note.textContent = MANUAL_NOTE[chosen().platform] || ""; note.hidden = !note.textContent;
     btn.disabled = blocked || !acc.value || (isTT() && !privacy.value);
+    btn.textContent = !posting.dry_run || real.checked ? "Post for real" : "Post (test only)";
   };
-  acc.onchange = sync; privacy.onchange = sync; sync();
-  btn.onclick = (ev) => act(ev.currentTarget, "post_clip", { edit_id: e.id, account_id: acc.value,
-    platform: (usable.find((a) => a.id === acc.value) || {}).platform,
-    tiktok_privacy: isTT() ? privacy.value : null, clicked_at: Date.now() / 1000 }, "Posting now");
+  acc.onchange = () => { fillPrivacy(); sync(); }; privacy.onchange = sync; real.onchange = sync; fillPrivacy(); sync();
+  btn.onclick = () => act(btn, "post_clip", { edit_id: e.id, account_id: acc.value, platform: chosen().platform,
+    tiktok_privacy: isTT() ? privacy.value : null, clicked_at: Date.now() / 1000, real_once: real.checked }, null, (res) => {
+      toast(res.result && res.result.real ? "Posting for real now. The link shows up on the Posts page."
+        : "Test only: nothing was sent.", "ok");
+      location.hash = "#/posts";
+    });
   return h("div", { class: "post-panel" },
-    usable.length ? [h("label", {}, "Post to"), acc, tt, h("div", { class: "actions big" }, btn)]
-      : h("p", { class: "small" }, "No account on a platform with a paid-promotion flag (TikTok)."),
-    off.length ? h("p", { class: "small muted" }, `Blocked (PostPeer has no paid-promotion flag): ` +
-      off.map((a) => `${a.platform} ${a.username}`).join(", ")) : null);
+    usable.length ? [h("label", {}, "Post to"), acc, tt, note, test, h("div", { class: "actions big" }, btn)]
+      : h("p", { class: "small" }, "No account connected on a platform the bot can post to."),
+    off.length ? h("p", { class: "small muted" }, "Blocked: " +
+      off.map((a) => `${PLATFORM_NAME[a.platform] || a.platform} ${a.username}`).join(", ")) : null);
 }
 
 async function clipCard(e, accounts, i, total, posting) {
@@ -324,8 +346,12 @@ async function clipCard(e, accounts, i, total, posting) {
           h("li", { class: c.status }, (c.status === "pass" ? "OK: " : c.status === "fail" ? "Fails: " : "Check: ") + c.label)))) : null));
 }
 
+const POST_STATE = { queued: "Waiting to go out", sending: "Sending", posted: "Posted", failed: "Failed",
+  unknown: "Not confirmed", cancelled: "Cancelled", dry_run: "Test only, not sent" };
+
 pages.posts = async (main) => {
   const d = await view("posts");
+  const dry = (await view("home")).dry_run;
   main.append(head("Posts", "Submit each new post on Content Rewards within 30 minutes."));
   if (!d.length) { main.append(h("div", { class: "empty" }, h("b", {}, "Nothing posted yet."), "Approved clips show up here once they go out.")); return; }
   for (const p of d) {
@@ -342,15 +368,25 @@ pages.posts = async (main) => {
     const earn = h("input", { type: "number", step: "0.01", placeholder: "Earnings $", value: p.earnings_cents ? p.earnings_cents / 100 : "" });
     main.append(h("div", { class: "card" },
       h("div", { class: "row between" }, h("b", {}, p.campaign_title || p.campaign_id),
-        pill(p.state, p.state === "posted" ? "ok" : ["failed", "unknown"].includes(p.state) ? "bad" : "")),
-      h("div", { class: "meta" }, `${p.platform} ${p.username || ""}, ${when(p.posted_at || p.queued_at)}` +
+        pill(POST_STATE[p.state] || p.state, p.state === "posted" ? "ok" : ["failed", "unknown"].includes(p.state) ? "bad" : "")),
+      h("div", { class: "meta" }, `${PLATFORM_NAME[p.platform] || p.platform} ${p.username || ""}, ${when(p.posted_at || p.queued_at)}` +
         (p.views ? `, ${p.views.toLocaleString()} views` : "")),
       due ? cd : null,
-      p.platform_post_url ? h("div", { class: "row" },
+      // Instagram / YouTube: the paid-promotion setting is switched on by hand BEFORE the link is
+      // submitted. Until Ahmad confirms, there is no Copy link and no Mark submitted.
+      p.needs_paid_label ? h("div", { style: "margin-top:10px" },
+        h("b", {}, `First: switch on paid promotion in the ${PLATFORM_NAME[p.platform] || p.platform} app`),
+        h("ol", { class: "small" }, p.paid_label_steps.map((s) => h("li", {}, s))),
+        h("div", { class: "row" },
+          p.platform_post_url ? h("a", { class: "btn", href: p.platform_post_url, target: "_blank", rel: "noopener" }, "Open the post") : null,
+          h("button", { class: "btn primary", onclick: (ev) =>
+            act(ev.currentTarget, "paid_label_on", { post_id: p.id }, "Good. Now copy the link and submit it.") }, "Paid promotion is on")),
+        h("div", { class: "small muted", style: "margin-top:6px" }, "Only tap this when the label really shows on the post.")) : null,
+      p.platform_post_url && !p.needs_paid_label ? h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: () => navigator.clipboard.writeText(p.platform_post_url).then(() => toast("Link copied", "ok")) }, "Copy post link"),
         h("a", { class: "btn", href: p.campaign_url, target: "_blank", rel: "noopener" }, "Open campaign"),
         h("a", { class: "btn", href: p.platform_post_url, target: "_blank", rel: "noopener" }, "View post")) : null,
-      due && p.platform_post_url ? h("button", { class: "btn primary", onclick: (ev) =>
+      due && p.platform_post_url && !p.needs_paid_label ? h("button", { class: "btn primary", onclick: (ev) =>
         act(ev.currentTarget, "submitted", { post_id: p.id }, "Marked as submitted") }, "Mark submitted") : null,
       due && !p.platform_post_url ? h("p", { class: "small muted" }, "Waiting for PostPeer to report the public link.") : null,
       trackBox(p),
@@ -360,7 +396,9 @@ pages.posts = async (main) => {
           act(ev.target, "retry_post", { post_id: p.id, confirmed_not_live: true }, "Will retry") }, "It's not live, retry")) : null,
       p.state === "failed" ? h("div", {}, h("div", { class: "small muted" }, p.error || ""),
         h("div", { class: "row" },
-          h("button", { class: "btn", onclick: (ev) => act(ev.target, "retry_post", { post_id: p.id }, "Will retry") }, "Retry"),
+          dry ? h("button", { class: "btn", onclick: (ev) => confirm("Test mode is on. Try this one post again FOR REAL?") &&
+              act(ev.target, "retry_post", { post_id: p.id, real_once: true, clicked_at: Date.now() / 1000 }, "Trying again for real") }, "Retry for real")
+            : h("button", { class: "btn", onclick: (ev) => act(ev.target, "retry_post", { post_id: p.id }, "Will retry") }, "Retry"),
           h("button", { class: "btn ghost", onclick: (ev) => confirm("Give up on this post? Its video file gets deleted.") &&
             act(ev.target, "post_abandon", { post_id: p.id }, "Abandoned") }, "Abandon"))) : null,
       p.state === "posted" && p.track_state && p.track_state !== "posted" ? h("div", { class: "row" }, earn,
