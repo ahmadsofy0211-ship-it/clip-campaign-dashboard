@@ -476,7 +476,7 @@ pages.campaigns = async (main) => {
   const draw = () => {
     const rows = d.filter((c) => state.value === "all" || kind(c) === state.value)
       .sort((x, y) => order[kind(x)] - order[kind(y)] || (y.rating ?? -1) - (x.rating ?? -1));
-    list.replaceChildren(...(rows.length ? rows.slice(0, 150).map(campaignCard)
+    list.replaceChildren(...(rows.length ? rows.slice(0, 150).map((c) => campaignCard(c, s && s.typical_views))
       : [h("div", { class: "empty" }, h("b", {}, "No campaigns here yet."), "The list fills by itself. You can also paste one.")]));
   };
   state.onchange = draw;
@@ -484,23 +484,44 @@ pages.campaigns = async (main) => {
     h("a", { class: "btn sm", href: "#/add" }, "Paste a campaign")), list); draw();
 };
 
-function campaignCard(c) {
+// One card per campaign: what a clip likely earns you, then the limits that matter, at a glance.
+function campaignCard(c, typicalViews) {
   const [label, kind] = campaignState(c);
   const unopened = c.found && !c.opened;
-  const facts = [c.rate !== null ? `${money2(c.rate)} per 1,000 views` : null,
-    c.budget_left !== null && c.budget_left !== undefined ? `${money(c.budget_left)} left` : null,
-    c.days_left !== null && c.days_left !== undefined ? `about ${c.days_left} day${c.days_left === 1 ? "" : "s"} of budget` : null,
-    (c.platforms || []).map((p) => PLATFORM_NAME[p] || p).join(", ")].filter(Boolean).join(" · ");
-  const why = unopened ? (c.rating_why || [])[0] : c.verdict && c.verdict.reason;
-  const badge = c.rating !== null && c.rating !== undefined && unopened
+  const has = (v) => v !== null && v !== undefined;
+  const badge = has(c.rating) && unopened
     ? pill(`${c.rating} / 100`, c.rating >= 60 ? "ok" : c.rating >= 30 ? "warn" : "")
     : verdictPill(c.verdict);
-  const card = h("a", { class: "card", href: `#/campaign/${c.id}`, style: "display:block;color:inherit;text-decoration:none" },
-    h("div", { class: "row between" }, h("b", {}, c.title), badge),
-    why ? h("div", { class: "small", style: "margin-top:4px" }, why) : null,
-    unopened && (c.rating_why || []).length > 1 ? h("div", { class: "small muted", style: "margin-top:2px" }, c.rating_why.slice(1).join(" ")) : null,
-    (c.flags || []).length ? h("div", { class: "small muted", style: "margin-top:2px" }, "Note: " + c.flags.join("; ")) : null,
-    h("div", { class: "row between", style: "margin-top:8px" }, h("span", { class: "meta" }, facts), pill(label, kind)));
+  const views = Math.round(typicalViews || 3000).toLocaleString();
+  const earn = has(c.ev_per_clip) && c.eligible !== false
+    ? h("div", { class: "cc-earn" }, h("b", {}, `~${money(Math.round(c.ev_per_clip))}`),
+        h("span", { class: "muted small" }, c.pay_type === "pool" ? " per clip, rough guess (prize pool)" : ` per clip at your usual ${views} views`))
+    : null;
+  const tile = (name, value, extra) => h("div", { class: "cc-tile" }, h("div", { class: "cc-l" }, name),
+    h("div", { class: "cc-v" }, value), extra || null);
+  const used = c.budget_used_pct;
+  const bar = has(used) ? h("div", { class: "cc-bar" }, h("i", {
+    class: 100 - used < 25 ? "bad" : 100 - used < 50 ? "warn" : "ok", style: `width:${100 - used}%` })) : null;
+  const days = has(c.days_left) ? (c.days_left < 1 ? "under a day" : `~${c.days_left} day${c.days_left === 1 ? "" : "s"}`) : "not clear yet";
+  const tiles = h("div", { class: "cc-tiles" },
+    tile("Pay", has(c.rate) && c.rate > 0 ? `${money2(c.rate)} / 1K views` : c.pay_type === "pool" ? "prize pool" : "not stated"),
+    tile("Max per clip", has(c.max_payout) && c.max_payout > 0 ? money(c.max_payout) : "no limit"),
+    tile("Budget left", has(c.budget_left) ? money(Math.round(c.budget_left)) : "unknown", bar),
+    tile("Runs out in", days));
+  const minLine = has(c.min_payout) && c.min_payout > 0
+    ? `Pays from ${Number.isInteger(c.min_payout) ? money(c.min_payout) : money2(c.min_payout)}` + (has(c.threshold_views) ? ` (about ${c.threshold_views.toLocaleString()} views)` : "") : null;
+  const notes = [minLine, c.needs_application ? "You have to apply first" : null].filter(Boolean);
+  const plats = c.platforms || [];
+  const chips = plats.map((p) => h("span", { class: `chip${p === "tiktok" ? " ok" : ""}` }, PLATFORM_NAME[p] || p[0].toUpperCase() + p.slice(1)));
+  if (plats.length && !plats.includes("tiktok")) chips.push(h("span", { class: "chip bad" }, "No TikTok"));
+  const warn = c.eligible === false ? (c.why || [])[0] || (c.rating_why || [])[0]
+    : (c.flags || [])[0] ? c.flags[0][0].toUpperCase() + c.flags[0].slice(1).split(":")[0] : null;
+  const card = h("a", { class: "card cc", href: `#/campaign/${c.id}` },
+    h("div", { class: "row between", style: "flex-wrap:nowrap;align-items:flex-start" }, h("b", { class: "cc-title" }, c.title), badge),
+    earn, tiles,
+    notes.length ? h("div", { class: "small muted cc-notes" }, notes.join(" · ")) : null,
+    warn ? h("div", { class: "small cc-warn" }, "⚠ " + warn) : null,
+    h("div", { class: "row between", style: "margin-top:10px" }, h("div", { class: "row", style: "gap:6px" }, ...chips), pill(label, kind)));
   if (unopened) card.onclick = async (ev) => {     // first tap: the PC reads this campaign's page, then the one screen
     ev.preventDefault();
     if (card.dataset.busy) return;

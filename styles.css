@@ -221,3 +221,24 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 .clip-head a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clip-nav { display: flex; align-items: center; gap: 2px; flex: none; }
 .clip-nav .btn { padding: 4px 10px; }
+
+/* campaign card: earnings first, then the four limits */
+.cc { display: block; color: inherit; text-decoration: none; }
+.cc:hover { border-color: var(--line2); }
+.cc-title { font-size: 15px; line-height: 1.35; }
+.cc-earn { margin-top: 6px; }
+.cc-earn b { font-size: 22px; margin-right: 4px; }
+.cc-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.cc-tile { background: var(--surface2); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.cc-l { font-size: 12px; color: var(--muted); }
+.cc-v { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-bar { height: 5px; border-radius: 3px; background: var(--line2); overflow: hidden; margin-top: 6px; }
+.cc-bar i { display: block; height: 100%; background: var(--good); }
+.cc-bar i.warn { background: var(--warn); }
+.cc-bar i.bad { background: var(--bad); }
+.cc-notes { margin-top: 6px; }
+.cc-warn { color: var(--warn); margin-top: 6px; }
+.chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); color: var(--text2); }
+.chip.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
+.chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+@media (max-width: 560px) { .cc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
