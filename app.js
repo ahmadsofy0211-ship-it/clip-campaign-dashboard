@@ -88,10 +88,9 @@ async function command(kind, payload) {
 }
 
 async function previewUrl(rel) {
-  if (!rel) return null;
-  if (LOCAL) return `/media/previews/${rel.split("/").map(encodeURIComponent).join("/")}?token=${encodeURIComponent(localToken())}`;
-  const { data } = await sb.storage.from(CFG.PREVIEWS_BUCKET).createSignedUrl(rel, 3600);
-  return data ? data.signedUrl : null;
+  // Video stays on the PC: the website never gets clip videos (only text and contact sheets).
+  if (!rel || !LOCAL) return null;
+  return `/media/previews/${rel.split("/").map(encodeURIComponent).join("/")}?token=${encodeURIComponent(localToken())}`;
 }
 
 async function act(btn, kind, payload, okMsg, after) {
@@ -218,7 +217,7 @@ pages.queue = async (main) => {
   if (!todo.length) main.append(h("div", { class: "empty card" }, h("b", {}, "All reviewed."), "New clips show up here by themselves."));
   else {
     clipAt = Math.min(clipAt, todo.length - 1);
-    main.append(await clipCard(todo[clipAt], d.accounts, clipAt, todo.length));
+    main.append(await clipCard(todo[clipAt], d.accounts, clipAt, todo.length, d.posting));
   }
   if (done.length) main.append(h("details", { class: "card" }, h("summary", {}, `Approved, waiting to post (${done.length})`),
     done.map((e) => h("div", { class: "row between", style: "margin-top:10px" },
@@ -231,7 +230,47 @@ pages.queue = async (main) => {
           act(ev.currentTarget, "cancel_post", { post_id: p.id }, "Cancelled") }, "Cancel") : null)))))));
 };
 
-async function clipCard(e, accounts, i, total) {
+const TT_PRIVACY_LABEL = { PUBLIC_TO_EVERYONE: "Everyone", MUTUAL_FOLLOW_FRIENDS: "Friends",
+  FOLLOWER_OF_CREATOR: "Followers" };
+
+// One click from Ahmad posts the clip. TikTok: privacy has NO default, the paid-promotion
+// toggle is on and locked, and TikTok's consent text shows before Post is enabled.
+function postPanel(e, accounts, posting, blocked) {
+  // The website shows no video: a clip is first watched and posted on the PC dashboard.
+  if (!LOCAL && e.status !== "approved") return h("p", { class: "small muted" },
+    "Watch this clip on your PC dashboard to post it (videos stay on your PC).");
+  const ok = (a) => posting.paid_promotion.includes(a.platform);
+  const usable = accounts.filter((a) => a.enabled && ok(a));
+  const off = accounts.filter((a) => a.enabled && !ok(a));
+  const acc = h("select", {}, usable.map((a) => h("option", { value: a.id }, `${a.platform} ${a.username}`)));
+  const privacy = h("select", { required: true },
+    h("option", { value: "", selected: true, disabled: true }, "Choose who can see this post"),
+    posting.tiktok_privacy.map((v) => h("option", { value: v }, TT_PRIVACY_LABEL[v] || v)));
+  const btn = h("button", { class: "btn primary", disabled: true }, "Post");
+  const isTT = () => (usable.find((a) => a.id === acc.value) || {}).platform === "tiktok";
+  const tt = h("div", {},
+    h("label", {}, "Who can see this post"), privacy,
+    h("label", { class: "row" }, h("input", { type: "checkbox", checked: true, disabled: true }),
+      "Paid promotion (branded content): always on"),
+    h("p", { class: "small" }, "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation."),
+    h("p", { class: "small muted" }, "PostPeer's docs don't say whether its TikTok app is audited. If it isn't, TikTok " +
+      "keeps posts private. Check your first post's visibility on TikTok."));
+  const sync = () => {
+    tt.hidden = !isTT();
+    btn.disabled = blocked || !acc.value || (isTT() && !privacy.value);
+  };
+  acc.onchange = sync; privacy.onchange = sync; sync();
+  btn.onclick = (ev) => act(ev.currentTarget, "post_clip", { edit_id: e.id, account_id: acc.value,
+    platform: (usable.find((a) => a.id === acc.value) || {}).platform,
+    tiktok_privacy: isTT() ? privacy.value : null, clicked_at: Date.now() / 1000 }, "Posting now");
+  return h("div", { class: "post-panel" },
+    usable.length ? [h("label", {}, "Post to"), acc, tt, h("div", { class: "actions big" }, btn)]
+      : h("p", { class: "small" }, "No account on a platform with a paid-promotion flag (TikTok)."),
+    off.length ? h("p", { class: "small muted" }, `Blocked (PostPeer has no paid-promotion flag): ` +
+      off.map((a) => `${a.platform} ${a.username}`).join(", ")) : null);
+}
+
+async function clipCard(e, accounts, i, total, posting) {
   const comp = e.compliance;
   const blocked = comp && !comp.passed;
   const firstFail = blocked ? comp.checks.find((c) => c.status === "fail") : null;
@@ -239,9 +278,7 @@ async function clipCard(e, accounts, i, total) {
   const caption = h("textarea", { rows: 4 }, e.caption || "");
   const hook = h("input", { value: e.hook || "" });
   const ctx = h("input", { value: e.context_line || "" });
-  const picks = accounts.filter((a) => a.enabled).map((a) =>
-    h("label", { class: "row" }, h("input", { type: "checkbox", value: a.id, checked: true }), `${a.platform} ${a.username}`));
-  const chosen = () => picks.map((l) => l.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
+  const post = postPanel(e, accounts, posting, blocked);
   const go = (n) => { clipAt = (i + n + total) % total; route(); };
   const reasons = h("div", { class: "chips", hidden: true }, REJECT_REASONS.map((r) =>
     h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "reject", { edit_id: e.id, reason: r }, "Rejected") }, r)));
@@ -252,24 +289,21 @@ async function clipCard(e, accounts, i, total) {
         h("button", { class: "btn sm ghost", "aria-label": "Previous clip", onclick: () => go(-1) }, "‹"),
         h("span", { class: "small muted num" }, `${i + 1} of ${total}`),
         h("button", { class: "btn sm ghost", "aria-label": "Next clip", onclick: () => go(1) }, "›")) : null),
-    url ? h("video", { src: url, controls: true, playsinline: true, preload: "metadata" }) : h("div", { class: "empty" }, "No preview"),
+    url ? h("video", { src: url, controls: true, playsinline: true, preload: "metadata" })
+      : h("div", { class: "empty" }, LOCAL ? "No preview" : "Watch this clip on your PC dashboard (videos stay on your PC)"),
     blocked ? h("div", { class: "row", style: "margin-top:12px" }, pill("Can't post", "bad"),
       h("span", { class: "small" }, firstFail ? firstFail.label : "a rule check failed")) : null,
-    h("div", { class: "actions big" },
-      h("button", { class: "btn primary", disabled: blocked, onclick: (ev) =>
-        act(ev.currentTarget, "approve", { edit_id: e.id, account_ids: chosen(), caption: caption.value }, "Approved") }, "Approve"),
+    post,
+    h("div", { class: "actions" },
       h("button", { class: "btn danger", onclick: () => { reasons.hidden = !reasons.hidden; } }, "Reject")),
     reasons,
     h("details", { style: "margin-top:14px" }, h("summary", { class: "small" }, "Edit before posting"),
       h("label", {}, "Caption"), caption,
-      h("label", {}, "Post to"), ...picks,
       h("label", {}, "Text at the start"), hook, h("label", {}, "Context line"), ctx,
       h("div", { class: "row", style: "margin-top:10px" },
         h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "edit_caption", { edit_id: e.id, caption: caption.value }, "Caption saved") }, "Save caption"),
         h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "rerender",
-          { edit_id: e.id, hook: hook.value, context_line: ctx.value }, "Will re-render on the next run") }, "Re-render"),
-        h("button", { class: "btn sm", disabled: blocked, onclick: (ev) => act(ev.currentTarget, "approve",
-          { edit_id: e.id, account_ids: chosen(), caption: caption.value, post_now: true }, "Approved: posts on the next run") }, "Approve and post now")),
+          { edit_id: e.id, hook: hook.value, context_line: ctx.value }, "Will re-render on the next run") }, "Re-render")),
       comp ? h("details", { style: "margin-top:10px" }, h("summary", { class: "small" }, `Rule checks (${comp.checks.filter((c) => c.status === "pass").length} of ${comp.checks.length} passed)`),
         h("ul", { class: "checks" }, comp.checks.map((c) =>
           h("li", { class: c.status }, (c.status === "pass" ? "OK: " : c.status === "fail" ? "Fails: " : "Check: ") + c.label)))) : null));
@@ -290,8 +324,6 @@ pages.posts = async (main) => {
       };
       tick(); const t = setInterval(() => { if (!document.body.contains(cd)) clearInterval(t); else tick(); }, 1000);
     }
-    const crStatus = h("select", {}, ["pending", "approved", "rejected", "not_submitted"].map((s) =>
-      h("option", { value: s, selected: s === p.cr_status }, s)));
     const earn = h("input", { type: "number", step: "0.01", placeholder: "Earnings $", value: p.earnings_cents ? p.earnings_cents / 100 : "" });
     main.append(h("div", { class: "card" },
       h("div", { class: "row between" }, h("b", {}, p.campaign_title || p.campaign_id),
@@ -303,23 +335,60 @@ pages.posts = async (main) => {
         h("button", { class: "btn primary", onclick: () => navigator.clipboard.writeText(p.platform_post_url).then(() => toast("Link copied", "ok")) }, "Copy post link"),
         h("a", { class: "btn", href: p.campaign_url, target: "_blank", rel: "noopener" }, "Open campaign"),
         h("a", { class: "btn", href: p.platform_post_url, target: "_blank", rel: "noopener" }, "View post")) : null,
-      due ? h("label", { class: "row" }, h("input", { type: "checkbox", onchange: (ev) =>
-        act(ev.target, "submitted", { post_id: p.id }, "Marked as submitted") }), "I submitted it in Content Rewards") : null,
+      due && p.platform_post_url ? h("button", { class: "btn primary", onclick: (ev) =>
+        act(ev.currentTarget, "submitted", { post_id: p.id }, "Marked as submitted") }, "Mark submitted") : null,
+      due && !p.platform_post_url ? h("p", { class: "small muted" }, "Waiting for PostPeer to report the public link.") : null,
+      trackBox(p),
       p.state === "unknown" ? h("div", {}, h("p", { class: "small" },
         "PostPeer did not confirm this post. Check the account. Only if the video is NOT there:"),
         h("button", { class: "btn", onclick: (ev) => confirm("You checked and the post is NOT live?") &&
           act(ev.target, "retry_post", { post_id: p.id, confirmed_not_live: true }, "Will retry") }, "It's not live, retry")) : null,
       p.state === "failed" ? h("div", {}, h("div", { class: "small muted" }, p.error || ""),
-        h("button", { class: "btn", onclick: (ev) => act(ev.target, "retry_post", { post_id: p.id }, "Will retry") }, "Retry")) : null,
-      p.state === "posted" ? h("div", { class: "row" }, crStatus, earn,
-        h("button", { class: "btn", onclick: (ev) => act(ev.target, "post_result", { post_id: p.id, cr_status: crStatus.value,
-          ...(earn.value ? { earnings_cents: Math.round(Number(earn.value) * 100) } : {}) }, "Saved") }, "Save result")) : null));
+        h("div", { class: "row" },
+          h("button", { class: "btn", onclick: (ev) => act(ev.target, "retry_post", { post_id: p.id }, "Will retry") }, "Retry"),
+          h("button", { class: "btn ghost", onclick: (ev) => confirm("Give up on this post? Its video file gets deleted.") &&
+            act(ev.target, "post_abandon", { post_id: p.id }, "Abandoned") }, "Abandon"))) : null,
+      p.state === "posted" && p.track_state && p.track_state !== "posted" ? h("div", { class: "row" }, earn,
+        h("button", { class: "btn", onclick: (ev) => earn.value && act(ev.target, "post_result", { post_id: p.id,
+          earnings_cents: Math.round(Number(earn.value) * 100) }, "Saved") }, "Save earnings")) : null));
   }
 };
 
+const TRACK_NEXT = { submitted: ["pending", "approved", "budget_empty"], pending: ["approved", "budget_empty"],
+  approved: ["paid", "budget_empty"] };
+const TRACK_LABEL = { posted: "Posted", submitted: "Submitted", pending: "Pending review", approved: "Approved",
+  rejected: "Rejected", paid: "Paid", budget_empty: "Budget empty" };
+
+// Content Rewards tracking after Ahmad submitted the link himself.
+function trackBox(p) {
+  if (p.state !== "posted" || !p.track_state || p.track_state === "posted") return null;
+  const next = TRACK_NEXT[p.track_state] || [];
+  const views = ["h24", "h72", "d7"].map((k, i) => h("input", { type: "number", min: 0, style: "width:7em",
+    placeholder: ["24 h", "72 h", "7 days"][i], value: p[["views_24h", "views_72h", "views_7d"][i]] ?? "" }));
+  const reason = h("input", { placeholder: "Reason Content Rewards gave" });
+  const appeal = p.appeal_text ? h("div", {}, h("label", {}, "Appeal draft (never resubmit this post)"),
+    h("textarea", { rows: 8, readonly: true }, p.appeal_text),
+    h("button", { class: "btn sm", onclick: () => navigator.clipboard.writeText(p.appeal_text).then(() => toast("Appeal copied", "ok")) },
+      "Copy appeal")) : null;
+  return h("div", { class: "track" },
+    h("div", { class: "row" }, pill(TRACK_LABEL[p.track_state] || p.track_state,
+      p.track_state === "rejected" ? "bad" : ["approved", "paid"].includes(p.track_state) ? "ok" : ""),
+      p.reject_reason ? h("span", { class: "small" }, p.reject_reason) : null),
+    next.length ? h("div", { class: "row" }, next.map((s) => h("button", { class: "btn sm", onclick: (ev) =>
+      act(ev.currentTarget, "post_track", { post_id: p.id, state: s }, TRACK_LABEL[s]) }, TRACK_LABEL[s]))) : null,
+    ["submitted", "pending", "approved"].includes(p.track_state) ? h("div", { class: "row" }, reason,
+      h("button", { class: "btn sm danger", onclick: (ev) => reason.value.trim() && act(ev.currentTarget, "post_reject",
+        { post_id: p.id, reason: reason.value }, "Rejection saved, appeal drafted") }, "Rejected")) : null,
+    appeal,
+    h("div", { class: "row" }, h("span", { class: "small" }, "Views"), ...views,
+      h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "post_views", { post_id: p.id,
+        h24: views[0].value, h72: views[1].value, d7: views[2].value }, "Views saved") }, "Save views")));
+}
+
 pages.campaigns = async (main) => {
   const d = await view("campaigns");
-  main.append(head("Campaigns", "Best matches first. Join the good ones on Content Rewards, then press I joined."));
+  main.append(head("Campaigns", "Best matches first. Join the good ones on Content Rewards, then press I joined."),
+    h("div", { class: "actions", style: "margin-bottom:12px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign")));
   const q = h("input", { placeholder: "Search title or brand", "aria-label": "Search campaigns", style: "flex:1;min-width:200px" });
   const state = h("select", { style: "width:auto", "aria-label": "Filter" }, [["all", "All"], ["joined", "Joined"], ["shortlisted", "Shortlist"], ["new", "New"], ["ignored", "Ignored"]].map(([v, t]) => h("option", { value: v }, t)));
   const list = h("div");
@@ -350,38 +419,124 @@ function campaignCard(c) {
       h("a", { class: "btn sm ghost", href: c.url, target: "_blank", rel: "noopener" }, "Open")));
 }
 
+
+const RULES_STATE = { draft: ["Waiting for your approval", "warn"], needs_answers: ["Has questions for you", "warn"],
+  approved: ["Approved", "ok"], changed: ["Rules changed: posting paused", "bad"] };
+
+pages.add = async (main) => {
+  const f = {};
+  const field = (key, label, attrs = {}) => { f[key] = h(attrs.rows ? "textarea" : "input", attrs); return h("div", {}, h("label", {}, label), f[key]); };
+  const plats = ["tiktok", "instagram", "youtube", "x"].map((p) => [p, h("input", { type: "checkbox", checked: p !== "x" })]);
+  const platform = h("select", {}, h("option", { value: "content_rewards" }, "Content Rewards"), h("option", { value: "vyro" }, "Vyro"));
+  main.append(head("Add campaign", "Paste what the campaign page says. The bot never opens Content Rewards or Whop itself."),
+    h("div", { class: "card" },
+      h("label", {}, "Where it is from"), platform,
+      field("name", "Campaign name", { placeholder: "Lacy 30 day" }),
+      field("streamers", "Streamer(s), comma separated", { placeholder: "Lacy, Braeden" }),
+      field("brand", "Brand (empty = first streamer's name), used in \"Reklam för …\"", {}),
+      h("label", {}, "Post to"), h("div", { class: "row" }, plats.map(([p, cb]) => h("label", { class: "row" }, cb, p))),
+      h("div", { class: "row" },
+        field("pay_per_1k", "Pay per 1,000 views ($)", { type: "number", step: "0.01", min: 0 }),
+        field("min_payout", "Min payout ($)", { type: "number", step: "0.01", min: 0 }),
+        field("max_per_clip", "Max per clip ($)", { type: "number", step: "0.01", min: 0 })),
+      h("div", { class: "row" },
+        field("total_budget", "Total budget ($)", { type: "number", step: "1", min: 0 }),
+        field("budget_left", "Budget left now ($)", { type: "number", step: "1", min: 0 })),
+      field("rules_text", "Requirements (paste the whole rules text)", { rows: 12, placeholder: "Paste the brief, rules and requirements here" }),
+      h("button", { class: "btn primary", onclick: (ev) => {
+        const form = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));
+        form.platform = platform.value;
+        form.platforms = plats.filter(([, cb]) => cb.checked).map(([p]) => p);
+        if (!form.name.trim() || !form.rules_text.trim()) { toast("Add a name and the requirements text", "bad"); return; }
+        act(ev.target, "campaign_add", form, "Saved. Checking the rules now…", () => { location.hash = "#/campaigns"; });
+      } }, "Save and check the rules")));
+};
+
+function intakeCard(id, d) {
+  const i = d.intake;
+  if (!i) return null;
+  const [label, kind] = RULES_STATE[i.rules_state] || [i.rules_state, ""];
+  const answers = i.unclear.map((q) => [q, h("input", { placeholder: "Your answer" })]);
+  const left = h("input", { type: "number", step: "1", min: 0, value: i.budget_left ?? "" });
+  const tos = h("input", { type: "checkbox" });
+  const repaste = h("textarea", { rows: 6 }, i.rules_text || "");
+  return h("div", {},
+    h("div", { class: "card" },
+      h("div", { class: "row between" }, h("b", {}, "Rules check"), pill(label, kind)),
+      h("div", { class: "small muted" }, `Brand on screen: "Reklam för ${i.brand || ""}". ` +
+        (i.banned_elements.length ? `Switched off for this campaign: ${i.banned_elements.join(", ")}.` : "")),
+      answers.length ? h("div", {}, h("b", {}, "Questions for you"), ...answers.map(([q, inp]) => h("div", {}, h("label", {}, q), inp)),
+        h("button", { class: "btn", onclick: (ev) => act(ev.target, "campaign_answer", { campaign_id: id,
+          answers: Object.fromEntries(answers.map(([q, inp]) => [q, inp.value]).filter(([, v]) => v.trim())) }, "Answers saved") }, "Save answers")) : null,
+      i.rules_state !== "approved" && !answers.length ? h("button", { class: "btn primary", onclick: (ev) =>
+        act(ev.target, "campaign_approve", { campaign_id: id }, "Approved: posting allowed") }, "Approve these rules") : null),
+    h("div", { class: "card" },
+      h("label", {}, "Rules text (paste again if the campaign changed it; a change pauses posting and re-checks every clip)"), repaste,
+      h("button", { class: "btn", onclick: (ev) => act(ev.target, "rules_paste", { campaign_id: id, text: repaste.value }, "Rules saved") }, "Save rules text")),
+    h("div", { class: "card" },
+      h("label", {}, `Budget left ($)${i.budget_left_at ? ", last updated " + when(i.budget_left_at) : ""}`), left,
+      h("button", { class: "btn", onclick: (ev) => act(ev.target, "budget_left", { campaign_id: id, amount: Number(left.value) }, "Saved") }, "Update budget left")),
+    h("div", { class: "card" },
+      h("b", {}, "Where footage comes from"), h("p", { class: "small" }, i.explainer),
+      i.live_buffer_opt_in
+        ? h("div", {}, pill("Stream downloads ON for this campaign", "warn"),
+            h("button", { class: "btn sm", onclick: (ev) => act(ev.target, "live_buffer", { campaign_id: id, on: false }, "Downloads off") }, "Switch off"))
+        : h("div", {}, h("p", { class: "small" }, h("b", {}, "Warning: "), i.tos_warning),
+            h("label", { class: "row" }, tos, "I accept this risk for this campaign"),
+            h("button", { class: "btn sm danger", onclick: (ev) => { if (!tos.checked) { toast("Tick the box first", "bad"); return; }
+              act(ev.target, "live_buffer", { campaign_id: id, on: true, accept_tos: true }, "Downloads on for this campaign"); } },
+              "Allow stream downloads"))));
+}
+
+function footageCard(id) {
+  const link = h("input", { placeholder: "Drive or Dropbox link, direct video link, or a file path on this PC" });
+  return h("div", { class: "card" },
+    h("label", {}, "Add footage the campaign provides"), link,
+    h("div", { class: "small muted" }, "The bot finds 3-5 moments and shows them under Sources. You pick one; only that one is cut and rendered."),
+    h("button", { class: "btn", onclick: (ev) => { if (!link.value.trim()) { toast("Paste a link or path", "bad"); return; }
+      act(ev.target, "footage_add", { campaign_id: id, link: link.value.trim() }, "Queued: finding moments (this can take a few minutes)"); } },
+      "Find moments"));
+}
+
 pages.campaign = async (main, id) => {
   const d = await view("campaign", id);
   const c = d.campaign, r = d.rules;
-  const paste = h("textarea", { rows: 6, placeholder: "Paste the brief, rules page text and requirements here" });
   const json = h("textarea", { rows: 16, class: "mono" }, r ? JSON.stringify(r.checklist, null, 2) : "");
-  main.append(
-    h("h1", {}, c.title), h("div", { class: "meta", style: "margin-bottom:16px" }, `${c.org || ""}, ${c.status || ""}. `, h("a", { href: c.url, target: "_blank", rel: "noopener" }, "Content Rewards page")),
+  main.append(...[
+    h("h1", {}, c.title), h("div", { class: "meta", style: "margin-bottom:16px" }, [c.org, c.status].filter(Boolean).join(", ") + ". ",
+      c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener" }, "Content Rewards page") : null),
     d.renewal ? h("div", { class: "card" }, h("b", {}, "Looks like a renewal of: " + d.renewal.title),
       h("button", { class: "btn", onclick: (ev) => act(ev.target, "rules_reuse", { campaign_id: id, from_campaign_id: d.renewal.campaign_id }, "Rules copied; check them") }, "Reuse its rules")) : null,
     d.watched_pages.some((p) => p.changed) ? h("div", { class: "card" }, pill("Rules page changed", "warn"),
       d.watched_pages.filter((p) => p.changed).map((p) => h("div", { class: "small" }, h("a", { href: p.url, target: "_blank", rel: "noopener" }, p.url)))) : null,
     h("h2", {}, "Rules"),
+    intakeCard(id, d),
     r ? h("div", { class: "card" },
       h("div", { class: "row" }, pill(`read by ${r.parsed_by}`), pill(r.owner_confirmed ? "confirmed by you" : "not confirmed", r.owner_confirmed ? "ok" : "warn")),
       h("ul", {}, r.summary.map((s) => h("li", { class: "small" }, s))),
-      (r.checklist.unclear || []).length ? h("div", {}, h("b", {}, "Unclear, please check:"), h("ul", {}, r.checklist.unclear.map((u) => h("li", { class: "small" }, u)))) : null,
-      !r.owner_confirmed ? h("button", { class: "btn primary", onclick: (ev) => act(ev.target, "rules_confirm", { campaign_id: id }, "Confirmed") }, "These rules are right") : null)
+      // questions and Approve live in the rules-check card above (intakeCard)
+      null)
       : h("div", { class: "card muted" }, "No rules yet. Paste them below."),
-    h("div", { class: "card" }, h("label", {}, "Paste rules text (added to what is stored, then read again)"), paste,
-      h("button", { class: "btn", onclick: (ev) => act(ev.target, "rules_paste", { campaign_id: id, text: paste.value }, "Rules read") }, "Read these rules")),
     r ? h("details", { class: "card" }, h("summary", {}, "Edit the checklist (advanced)"), json,
       h("button", { class: "btn", onclick: (ev) => { let v; try { v = JSON.parse(json.value); } catch { toast("That is not valid JSON", "bad"); return; }
         act(ev.target, "rules_save", { campaign_id: id, checklist: v }, "Checklist saved and confirmed"); } }, "Save checklist")) : null,
+    h("h2", {}, "Footage"),
+    footageCard(id),
     h("h2", {}, "Sources"),
     d.sources.length ? d.sources.map((s) => h("div", { class: "card" },
-      h("div", { class: "row between" }, h("a", { href: s.url, target: "_blank", rel: "noopener" }, `${s.channel} on ${s.platform}`), pill(s.status, s.status === "rejected" ? "bad" : "")),
+      h("div", { class: "row between" }, s.platform === "file"
+        ? h("b", {}, (s.video_id || "").startsWith("pick:") ? "Picked window" : "Provided footage")
+        : h("a", { href: s.url, target: "_blank", rel: "noopener" }, `${s.channel} on ${s.platform}`), pill(s.status, s.status === "rejected" ? "bad" : "")),
       h("div", { class: "small" }, s.title), h("div", { class: "muted small" }, `${when(s.published_at)}, ${Math.round((s.duration_s || 0) / 60)} min`),
       ...Object.entries(s.detail || {}).filter(([k]) => k.endsWith("_check") || k === "rejected").map(([, v]) => pill(String(v), "warn")),
       s.moments.length ? h("table", { class: "table" }, s.moments.map((m) => h("tr", {},
-        h("td", {}, pill(m.status, m.status === "selected" ? "ok" : "")), h("td", {}, `${Math.round(m.start_s)}s`),
+        h("td", {}, m.status === "proposed"
+          ? h("button", { class: "btn sm primary", onclick: (ev) => act(ev.target, "moment_pick", { moment_id: m.id },
+              "Picked: cutting it and queuing the render") }, "Pick this")
+          : pill(m.status, m.status === "selected" ? "ok" : "")),
+        h("td", {}, `${mins(m.start_s)}-${mins(m.end_s)}`, m.score !== null && m.score !== undefined ? h("div", { class: "muted small" }, `score ${Math.round(m.score)}`) : null),
         h("td", {}, h("b", {}, m.hook || ""), h("div", { class: "muted small" }, m.reason || ""))))) : null))
-      : h("div", { class: "card muted" }, "No sources found yet."));
+      : h("div", { class: "card muted" }, "No sources found yet.")].flat().filter((x) => x !== null && x !== undefined));
 };
 
 pages.more = async (main) => {
@@ -425,14 +580,14 @@ pages.results = async (main) => {
 pages.settings = async (main) => {
   const d = await view("logs");
   const s = d.settings;
-  const cap = h("input", { type: "number", step: "0.1", min: 0, max: 5, value: s.claude_daily_cap_usd });
+  const cap = h("input", { type: "number", step: "0.1", min: 0, max: 100, value: s.daily_cap_usd });
   const ah = s.active_hours || { start: 9, end: 23, tz: "Europe/Stockholm" };
   const start = h("input", { type: "number", min: 0, max: 23, value: ah.start });
   const end = h("input", { type: "number", min: 1, max: 24, value: ah.end });
   const auto = h("input", { type: "checkbox", checked: !!s.auto_post_active_hours });
   main.append(head("Settings"), h("div", { class: "card" },
     h("label", {}, "Claude spend cap per day ($)"), cap,
-    h("button", { class: "btn", onclick: (ev) => act(ev.target, "setting", { key: "claude_daily_cap_usd", value: Number(cap.value) }, "Saved") }, "Save cap"),
+    h("button", { class: "btn", onclick: (ev) => act(ev.target, "setting", { key: "daily_cap_usd", value: Number(cap.value) }, "Saved") }, "Save cap"),
     h("label", { class: "row" }, auto, "Post approved clips automatically during active hours (otherwise only when I press Post now)"),
     h("div", { class: "row" }, h("div", {}, h("label", {}, "From hour"), start), h("div", {}, h("label", {}, "To hour"), end)),
     h("button", { class: "btn", onclick: async (ev) => {
@@ -449,7 +604,7 @@ pages.settings = async (main) => {
 // ---------- router ----------
 async function route() {
   const [, name = "home", id] = (location.hash || "#/home").replace(/^#/, "").split("/");
-  const tab = { campaign: "campaigns", accounts: "more", results: "more", settings: "more" }[name] || name;
+  const tab = { campaign: "campaigns", add: "campaigns", accounts: "more", results: "more", settings: "more" }[name] || name;
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   const main = $("#main");
   const fresh = h("div");
