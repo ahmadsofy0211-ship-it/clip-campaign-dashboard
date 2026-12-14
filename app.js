@@ -442,37 +442,75 @@ function trackBox(p) {
 const VERDICT = { worth: ["Worth it", "ok"], maybe: ["Maybe", "warn"], skip: ["Skip", "bad"], checking: ["Still reading", ""] };
 function verdictPill(v) { const [text, kind] = VERDICT[(v || {}).label] || VERDICT.checking; return pill(text, kind); }
 function campaignState(c) {
+  if (c.ended) return ["Ended", "bad"];
   if (c.needs_tap) return c.rules_state === "changed" ? ["Rules changed: tap again", "bad"] : ["Waiting for your tap", "warn"];
+  if (c.found && !c.opened && c.owner_state === "new") return c.new ? ["New", "accent"] : ["Found", ""];
   if (c.owner_state === "ignored") return ["Skipped", ""];
   if (c.owner_state === "joined" && c.rules_state === "approved") return ["Clipping", "ok"];
   return [c.owner_state, ""];
 }
 
+// The list fills itself: the PC reads Content Rewards' public campaign list a few times a day,
+// rates every campaign 0-100 (what one clip would likely earn you) and drops the ones that ended.
+function listStatus(s) {
+  if (!s) return null;
+  const line = !s.on ? "The automatic list is switched off."
+    : s.blocked ? `The automatic list is stopped until tomorrow: ${s.blocked}. You can still paste a campaign.`
+    : s.updated_at ? `List updated ${ago(s.updated_at)}. Ratings use your usual ${Math.round(s.typical_views).toLocaleString()} views per clip.`
+    : s.last_error ? `The list could not be read yet: ${s.last_error}` : "The first list arrives within a few minutes.";
+  const sw = h("button", { class: "btn sm ghost", onclick: (ev) =>
+    act(ev.currentTarget, "setting", { key: "campaign_discovery", value: !s.on }, s.on ? "Automatic list off" : "Automatic list on") },
+    s.on ? "Switch off" : "Switch on");
+  return h("div", { class: "row between small muted", style: "margin-bottom:12px" }, h("span", { style: "flex:1" }, line), sw);
+}
+
 pages.campaigns = async (main) => {
-  const d = await view("campaigns");
-  main.append(head("Campaigns", "Paste a campaign, read the verdict, then tap Start clipping or Skip."),
-    h("div", { class: "actions", style: "margin-bottom:12px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign")));
+  const [d, s] = await Promise.all([view("campaigns"), view("discovery").catch(() => null)]);
+  main.append(head("Campaigns", "Best first. Tap one to see its rules, then Start clipping or Skip."), listStatus(s) || "");
   const state = h("select", { style: "width:auto", "aria-label": "Filter" },
-    [["all", "All"], ["waiting", "Waiting for your tap"], ["clipping", "Clipping"], ["skipped", "Skipped"]].map(([v, t]) => h("option", { value: v }, t)));
+    [["all", "All"], ["found", "Found for you"], ["waiting", "Waiting for your tap"], ["clipping", "Clipping"], ["skipped", "Skipped"]].map(([v, t]) => h("option", { value: v }, t)));
   const list = h("div");
-  const kind = (c) => c.needs_tap ? "waiting" : c.owner_state === "ignored" ? "skipped" : "clipping";
-  const order = { waiting: 0, clipping: 1, skipped: 2 };
+  const kind = (c) => c.needs_tap ? "waiting" : c.owner_state === "ignored" ? "skipped"
+    : c.found && !c.opened && c.owner_state === "new" ? "found" : "clipping";
+  const order = { waiting: 0, clipping: 1, found: 2, skipped: 3 };
   const draw = () => {
-    const rows = d.filter((c) => state.value === "all" || kind(c) === state.value).sort((x, y) => order[kind(x)] - order[kind(y)]);
+    const rows = d.filter((c) => state.value === "all" || kind(c) === state.value)
+      .sort((x, y) => order[kind(x)] - order[kind(y)] || (y.rating ?? -1) - (x.rating ?? -1));
     list.replaceChildren(...(rows.length ? rows.slice(0, 150).map(campaignCard)
-      : [h("div", { class: "empty" }, h("b", {}, "No campaigns here."), "Press Add campaign and paste a campaign page.")]));
+      : [h("div", { class: "empty" }, h("b", {}, "No campaigns here yet."), "The list fills by itself. You can also paste one.")]));
   };
   state.onchange = draw;
-  main.append(h("div", { class: "row", style: "margin-bottom:14px" }, state), list); draw();
+  main.append(h("div", { class: "row between", style: "margin-bottom:14px" }, state,
+    h("a", { class: "btn sm", href: "#/add" }, "Paste a campaign")), list); draw();
 };
 
 function campaignCard(c) {
   const [label, kind] = campaignState(c);
-  const facts = [c.rate !== null ? `${money2(c.rate)} per 1,000 views` : null, (c.platforms || []).join(", ")].filter(Boolean).join(" · ");
-  return h("a", { class: "card", href: `#/campaign/${c.id}`, style: "display:block;color:inherit;text-decoration:none" },
-    h("div", { class: "row between" }, h("b", {}, c.title), verdictPill(c.verdict)),
-    c.verdict && c.verdict.reason ? h("div", { class: "small", style: "margin-top:4px" }, c.verdict.reason) : null,
+  const unopened = c.found && !c.opened;
+  const facts = [c.rate !== null ? `${money2(c.rate)} per 1,000 views` : null,
+    c.budget_left !== null && c.budget_left !== undefined ? `${money(c.budget_left)} left` : null,
+    c.days_left !== null && c.days_left !== undefined ? `about ${c.days_left} day${c.days_left === 1 ? "" : "s"} of budget` : null,
+    (c.platforms || []).map((p) => PLATFORM_NAME[p] || p).join(", ")].filter(Boolean).join(" · ");
+  const why = unopened ? (c.rating_why || [])[0] : c.verdict && c.verdict.reason;
+  const badge = c.rating !== null && c.rating !== undefined && unopened
+    ? pill(`${c.rating} / 100`, c.rating >= 60 ? "ok" : c.rating >= 30 ? "warn" : "")
+    : verdictPill(c.verdict);
+  const card = h("a", { class: "card", href: `#/campaign/${c.id}`, style: "display:block;color:inherit;text-decoration:none" },
+    h("div", { class: "row between" }, h("b", {}, c.title), badge),
+    why ? h("div", { class: "small", style: "margin-top:4px" }, why) : null,
+    unopened && (c.rating_why || []).length > 1 ? h("div", { class: "small muted", style: "margin-top:2px" }, c.rating_why.slice(1).join(" ")) : null,
+    (c.flags || []).length ? h("div", { class: "small muted", style: "margin-top:2px" }, "Note: " + c.flags.join("; ")) : null,
     h("div", { class: "row between", style: "margin-top:8px" }, h("span", { class: "meta" }, facts), pill(label, kind)));
+  if (unopened) card.onclick = async (ev) => {     // first tap: the PC reads this campaign's page, then the one screen
+    ev.preventDefault();
+    if (card.dataset.busy) return;
+    card.dataset.busy = "1"; card.style.opacity = ".6";
+    toast("Reading this campaign's rules… about a minute");
+    const res = await command("campaign_open", { campaign_id: c.id });
+    delete card.dataset.busy; card.style.opacity = "";
+    if (res) location.hash = `#/campaign/${c.id}`;
+  };
+  return card;
 }
 
 pages.add = async (main) => {
