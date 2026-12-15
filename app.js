@@ -680,9 +680,9 @@ function footageCard(id) {
   const link = h("input", { placeholder: "Channel link, video or clip link, Drive link, or a file path on this PC" });
   return h("div", { class: "card" },
     h("label", {}, "Add footage"), link,
-    h("div", { class: "small muted" }, "The bot finds 3-5 moments and shows them under Sources. You pick one; only that one is cut and rendered. From a channel or a long video it takes only short parts, never the whole stream."),
+    h("div", { class: "small muted" }, "The bot finds the best moments, picks the good ones and edits them by itself. You approve or reject the finished clips under Clips. From a channel or a long video it takes only short parts, never the whole stream."),
     h("button", { class: "btn", onclick: (ev) => { if (!link.value.trim()) { toast("Paste a link or path", "bad"); return; }
-      act(ev.target, "footage_add", { campaign_id: id, link: link.value.trim() }, "Queued: finding moments (this can take a few minutes)"); } },
+      act(ev.target, "footage_add", { campaign_id: id, link: link.value.trim() }, "Queued: finding and editing the best moments (a few minutes)"); } },
       "Find moments"));
 }
 
