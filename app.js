@@ -215,8 +215,19 @@ function topFlags(d) {
     a.querySelector(".badge")?.remove();
     if (n) a.append(h("span", { class: `badge ${urgent ? "urgent" : ""}` }, n));
   };
+  reminderBanner(d.campaign_reminder);
   badge("queue", d.queue.to_review);
   badge("posts", d.queue.to_submit, true);
+}
+
+// Weekly nudge, on every screen: get new campaigns. "Not now" hides it for 7 days.
+function reminderBanner(r) {
+  document.getElementById("reminder")?.remove();
+  if (!r || !r.show) return;
+  const later = h("button", { class: "btn sm ghost" }, "Not now");
+  later.onclick = () => act(later, "reminder_dismiss", {}, "Hidden for 7 days", () => document.getElementById("reminder")?.remove());
+  $("#main").before(h("div", { id: "reminder", class: "banner" }, h("span", { style: "flex:1;min-width:180px" }, r.text),
+    h("a", { class: "btn sm primary", href: "#/add" }, "Add campaign"), later));
 }
 
 function head(title, sub) { return h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", {}, sub) : null); }
@@ -438,133 +449,149 @@ function trackBox(p) {
         h24: views[0].value, h72: views[1].value, d7: views[2].value }, "Views saved") }, "Save views")));
 }
 
-// ---------- campaigns: paste once, look at one screen, tap Start clipping or Skip ----------
-const VERDICT = { worth: ["Worth it", "ok"], maybe: ["Maybe", "warn"], skip: ["Skip", "bad"], checking: ["Still reading", ""] };
-function verdictPill(v) { const [text, kind] = VERDICT[(v || {}).label] || VERDICT.checking; return pill(text, kind); }
-function campaignState(c) {
-  if (c.ended) return ["Ended", "bad"];
-  if (c.needs_tap) return c.rules_state === "changed" ? ["Rules changed: tap again", "bad"] : ["Waiting for your tap", "warn"];
-  if (c.found && !c.opened && c.owner_state === "new") return c.new ? ["New", "accent"] : ["Found", ""];
-  if (c.owner_state === "ignored") return ["Skipped", ""];
-  if (c.owner_state === "joined" && c.rules_state === "approved") return ["Clipping", "ok"];
-  return [c.owner_state, ""];
-}
-
-// The list fills itself: the PC reads Content Rewards' public campaign list a few times a day,
-// rates every campaign 0-100 (what one clip would likely earn you) and drops the ones that ended.
-function listStatus(s) {
-  if (!s) return null;
-  const line = !s.on ? "The automatic list is switched off."
-    : s.blocked ? `The automatic list is stopped until tomorrow: ${s.blocked}. You can still paste a campaign.`
-    : s.updated_at ? `List updated ${ago(s.updated_at)}. Ratings use your usual ${Math.round(s.typical_views).toLocaleString()} views per clip.`
-    : s.last_error ? `The list could not be read yet: ${s.last_error}` : "The first list arrives within a few minutes.";
-  const sw = h("button", { class: "btn sm ghost", onclick: (ev) =>
-    act(ev.currentTarget, "setting", { key: "campaign_discovery", value: !s.on }, s.on ? "Automatic list off" : "Automatic list on") },
-    s.on ? "Switch off" : "Switch on");
-  return h("div", { class: "row between small muted", style: "margin-bottom:12px" }, h("span", { style: "flex:1" }, line), sw);
+// ---------- campaigns: you join them on Content Rewards, add them here; the bot rates them ----------
+const RATING = { good: ["Good", "ok"], ok: ["OK", "warn"], bad: ["Not worth it", "bad"], checking: ["Still reading", ""] };
+function ratingKind(v) { return RATING[(v || {}).label] || RATING.checking; }
+function verdictPill(v) { const [text, kind] = ratingKind(v); return pill(text, kind); }
+function ratingBig(v) {
+  const [text, kind] = ratingKind(v);
+  const has = v && v.rating !== null && v.rating !== undefined && v.label !== "checking";
+  return h("div", { class: `rate ${kind}` }, h("b", {}, has ? String(v.rating) : "…"), h("span", {}, text));
 }
 
 pages.campaigns = async (main) => {
-  const [d, s] = await Promise.all([view("campaigns"), view("discovery").catch(() => null)]);
-  main.append(head("Campaigns", "Best first. Tap one to see its rules, then Start clipping or Skip."), listStatus(s) || "");
-  const state = h("select", { style: "width:auto", "aria-label": "Filter" },
-    [["all", "All"], ["found", "Found for you"], ["waiting", "Waiting for your tap"], ["clipping", "Clipping"], ["skipped", "Skipped"]].map(([v, t]) => h("option", { value: v }, t)));
-  const list = h("div");
-  const kind = (c) => c.needs_tap ? "waiting" : c.owner_state === "ignored" ? "skipped"
-    : c.found && !c.opened && c.owner_state === "new" ? "found" : "clipping";
-  const order = { waiting: 0, clipping: 1, found: 2, skipped: 3 };
-  const draw = () => {
-    const rows = d.filter((c) => state.value === "all" || kind(c) === state.value)
-      .sort((x, y) => order[kind(x)] - order[kind(y)] || (y.rating ?? -1) - (x.rating ?? -1));
-    list.replaceChildren(...(rows.length ? rows.slice(0, 150).map((c) => campaignCard(c, s && s.typical_views))
-      : [h("div", { class: "empty" }, h("b", {}, "No campaigns here yet."), "The list fills by itself. You can also paste one.")]));
-  };
-  state.onchange = draw;
-  main.append(h("div", { class: "row between", style: "margin-bottom:14px" }, state,
-    h("a", { class: "btn sm", href: "#/add" }, "Paste a campaign")), list); draw();
+  const d = await view("campaigns");
+  main.append(head("Campaigns", "Add the campaigns you joined. The bot rates them and removes finished ones."),
+    h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign")));
+  const by = (g) => d.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
+  const waiting = by("waiting"), active = by("active"), finished = by("finished");
+  if (!d.length) {
+    main.append(h("div", { class: "empty" }, h("b", {}, "No campaigns yet."),
+      "Join a campaign on Content Rewards, then press Add campaign and paste its link."));
+    return;
+  }
+  const group = (title, rows, note) => rows.length ? [h("h2", {}, `${title} (${rows.length})`),
+    note ? h("div", { class: "small muted", style: "margin:-6px 0 10px" }, note) : null, ...rows.map(campaignCard)] : [];
+  main.append(...[...group("Waiting for you", waiting, "Look at each one, then Start clipping or Skip."),
+    ...group("Active", active)].filter(Boolean));
+  if (finished.length) main.append(h("details", { class: "fin" }, h("summary", {}, `Finished (${finished.length})`),
+    h("div", { class: "small muted", style: "margin:6px 0 10px" }, "Budget used up, paused or past the end date. No new clips are made for these."),
+    ...finished.map(campaignCard)));
 };
 
-// One card per campaign: what a clip likely earns you, then the limits that matter, at a glance.
-function campaignCard(c, typicalViews) {
-  const [label, kind] = campaignState(c);
-  const unopened = c.found && !c.opened;
+// One card per campaign: the rating first, one line why, then the facts that matter.
+function campaignCard(c) {
   const has = (v) => v !== null && v !== undefined;
-  const badge = has(c.rating) && unopened
-    ? pill(`${c.rating} / 100`, c.rating >= 60 ? "ok" : c.rating >= 30 ? "warn" : "")
-    : verdictPill(c.verdict);
-  const views = Math.round(typicalViews || 3000).toLocaleString();
-  const earn = has(c.ev_per_clip) && c.eligible !== false
-    ? h("div", { class: "cc-earn" }, h("b", {}, `~${money(Math.round(c.ev_per_clip))}`),
-        h("span", { class: "muted small" }, c.pay_type === "pool" ? " per clip, rough guess (prize pool)" : ` per clip at your usual ${views} views`))
-    : null;
+  const v = c.group === "finished" ? { label: "bad", rating: 0 } : { label: c.rating_label, rating: c.rating };
   const tile = (name, value, extra) => h("div", { class: "cc-tile" }, h("div", { class: "cc-l" }, name),
     h("div", { class: "cc-v" }, value), extra || null);
-  const used = c.budget_used_pct;
-  const bar = has(used) ? h("div", { class: "cc-bar" }, h("i", {
-    class: 100 - used < 25 ? "bad" : 100 - used < 50 ? "warn" : "ok", style: `width:${100 - used}%` })) : null;
-  const days = has(c.days_left) ? (c.days_left < 1 ? "under a day" : `~${c.days_left} day${c.days_left === 1 ? "" : "s"}`) : "not clear yet";
+  const pct = c.budget_left_pct;
+  const bar = has(pct) ? h("div", { class: "cc-bar" }, h("i", { class: pct < 10 ? "bad" : pct < 30 ? "warn" : "ok", style: `width:${pct}%` })) : null;
+  const usd = (x) => Number.isInteger(x) ? money(x) : money2(x);
   const tiles = h("div", { class: "cc-tiles" },
-    tile("Pay", has(c.rate) && c.rate > 0 ? `${money2(c.rate)} / 1K views` : c.pay_type === "pool" ? "prize pool" : "not stated"),
-    tile("Max per clip", has(c.max_payout) && c.max_payout > 0 ? money(c.max_payout) : "no limit"),
-    tile("Budget left", has(c.budget_left) ? money(Math.round(c.budget_left)) : "unknown", bar),
-    tile("Runs out in", days));
-  const minLine = has(c.min_payout) && c.min_payout > 0
-    ? `Pays from ${Number.isInteger(c.min_payout) ? money(c.min_payout) : money2(c.min_payout)}` + (has(c.threshold_views) ? ` (about ${c.threshold_views.toLocaleString()} views)` : "") : null;
-  const notes = [minLine, c.needs_application ? "You have to apply first" : null].filter(Boolean);
-  const plats = c.platforms || [];
-  const chips = plats.map((p) => h("span", { class: `chip${p === "tiktok" ? " ok" : ""}` }, PLATFORM_NAME[p] || p[0].toUpperCase() + p.slice(1)));
-  if (plats.length && !plats.includes("tiktok")) chips.push(h("span", { class: "chip bad" }, "No TikTok"));
-  const warn = c.eligible === false ? (c.why || [])[0] || (c.rating_why || [])[0]
-    : (c.flags || [])[0] ? c.flags[0][0].toUpperCase() + c.flags[0].slice(1).split(":")[0] : null;
-  const card = h("a", { class: "card cc", href: `#/campaign/${c.id}` },
-    h("div", { class: "row between", style: "flex-wrap:nowrap;align-items:flex-start" }, h("b", { class: "cc-title" }, c.title), badge),
-    earn, tiles,
-    notes.length ? h("div", { class: "small muted cc-notes" }, notes.join(" · ")) : null,
-    warn ? h("div", { class: "small cc-warn" }, "⚠ " + warn) : null,
-    h("div", { class: "row between", style: "margin-top:10px" }, h("div", { class: "row", style: "gap:6px" }, ...chips), pill(label, kind)));
-  if (unopened) card.onclick = async (ev) => {     // first tap: the PC reads this campaign's page, then the one screen
-    ev.preventDefault();
-    if (card.dataset.busy) return;
-    card.dataset.busy = "1"; card.style.opacity = ".6";
-    toast("Reading this campaign's rules… about a minute");
-    const res = await command("campaign_open", { campaign_id: c.id });
-    delete card.dataset.busy; card.style.opacity = "";
-    if (res) location.hash = `#/campaign/${c.id}`;
-  };
-  return card;
+    tile("Pay per 1,000", has(c.pay_per_1k) && c.pay_per_1k > 0 ? money2(c.pay_per_1k) : c.pay_type === "pool" ? "prize pool" : "not stated"),
+    tile("Pays from", has(c.threshold_views) ? `${c.threshold_views.toLocaleString()} views` : has(c.min_payout) && c.min_payout > 0 ? usd(c.min_payout) : "not stated"),
+    tile("Max per clip", has(c.max_per_clip) && c.max_per_clip > 0 ? money(c.max_per_clip) : "no limit"),
+    tile("Budget left", has(c.budget_left_now) ? money(Math.round(c.budget_left_now)) : "unknown", bar));
+  const chips = (c.platforms || []).map((p) => h("span", { class: "chip" }, PLATFORM_NAME[p] || p[0].toUpperCase() + p.slice(1)));
+  const state = c.group === "finished" ? pill("Finished")
+    : c.group === "active" ? pill("Clipping", "ok")
+    : c.rules_state === "changed" ? pill("Rules changed: look again", "bad") : pill("Waiting for you", "warn");
+  const why = c.group === "finished" ? "Finished: no new clips are made." : c.rating_label === "checking" ? "The AI is still reading the rules."
+    : (c.rating_label === "bad" ? "Not worth it: " : "") + (c.reason || "");
+  return h("a", { class: `card cc${c.group === "finished" ? " done" : ""}`, href: `#/campaign/${c.id}` },
+    h("div", { class: "cc-top" }, ratingBig(v),
+      h("div", { style: "min-width:0;flex:1" }, h("b", { class: "cc-title" }, c.title),
+        h("div", { class: `small cc-why ${c.rating_label === "bad" && c.group !== "finished" ? "bad" : ""}` }, why))),
+    c.group === "finished" ? null : tiles,
+    h("div", { class: "row between", style: "margin-top:10px" }, h("div", { class: "row", style: "gap:6px" }, ...chips), state));
 }
 
+// One box, two ways: the campaign's link, or everything the page says.
 pages.add = async (main) => {
-  const box = h("textarea", { rows: 14, "aria-label": "Campaign page text",
-    placeholder: "Paste everything the campaign page says: pay, budget, rules, links" });
-  const go = h("button", { class: "btn primary" }, "Check this campaign");
+  const box = h("textarea", { rows: 10, "aria-label": "Campaign link or page text",
+    placeholder: "https://contentrewards.com/c/campaigns/…  or everything the campaign page says" });
+  const go = h("button", { class: "btn primary" }, "Add");
+  const isLink = (t) => /^(https?:\/\/|www\.)?[\w.-]+\.[a-z]{2,}\/\S*$/i.test(t) && !/\s/.test(t);
   go.onclick = async () => {
-    if (!box.value.trim()) { toast("Paste the campaign page text first", "bad"); return; }
+    const text = box.value.trim();
+    if (!text) { toast("Paste the campaign link or the page text first", "bad"); return; }
     go.disabled = true; go.textContent = "Reading the campaign… about a minute";
-    const res = await command("campaign_paste", { text: box.value });
+    const res = isLink(text) ? await command("campaign_add_link", { link: text }) : await command("campaign_paste", { text });
     if (res && res.result) { location.hash = `#/campaign/${res.result.campaign_id}`; return; }
-    go.disabled = false; go.textContent = "Check this campaign";
+    go.disabled = false; go.textContent = "Add";
   };
-  main.append(head("Add campaign", "Open the campaign on Content Rewards yourself, copy the whole page and paste it here. The bot never opens Content Rewards or Whop."),
-    h("div", { class: "card" }, box, h("div", { class: "actions" }, go)));
+  main.append(head("Add campaign", "Join the campaign on Content Rewards first. Then paste it here."),
+    h("div", { class: "card" }, h("label", { style: "margin-top:0" }, "Paste the campaign link or the whole campaign page"), box,
+      h("div", { class: "small muted", style: "margin-top:8px" },
+        "A link: the bot reads that one public page, logged out. Pasted text: use this for rules you only see after joining. The bot never logs in to Content Rewards and never opens Whop."),
+      h("div", { class: "actions" }, go)));
 };
+
+// The rating block: the number, why, and each part with its own word.
+function ratingCard(id, d) {
+  const v = d.verdict || { label: "checking", reason: "", parts: [] }, i = d.intake || {};
+  const [, kind] = ratingKind(v);
+  const views = h("input", { type: "number", min: 100, step: 100, value: Math.round(v.typical_views || 3000), style: "width:110px", "aria-label": "Your usual views per clip" });
+  const parts = (v.parts || []).map((p) => h("div", { class: "part" },
+    h("div", { class: "row between", style: "flex-wrap:nowrap" }, h("b", {}, p.name), pill(p.word === "good" ? "Good" : p.word === "ok" ? "OK" : "Bad", p.word === "good" ? "ok" : p.word === "ok" ? "warn" : "bad")),
+    h("div", { class: "small muted" }, p.text)));
+  return h("div", { class: "card" },
+    h("div", { class: "cc-top" }, ratingBig(v),
+      h("div", { style: "min-width:0;flex:1" }, h("b", {}, "Rating"),
+        h("div", { class: kind === "bad" ? "cc-why bad" : "" , style: "margin-top:2px" }, i.verdict_line || v.reason || ""))),
+    (v.red_flags || []).length ? h("div", { class: "small cc-warn" }, "⚠ " + v.red_flags.join(" · ")) : null,
+    parts.length ? h("div", { class: "parts" }, ...parts) : null,
+    v.label !== "checking" ? h("div", { class: "row small muted", style: "margin-top:12px" }, h("span", {}, "Your usual views per clip"), views,
+      h("button", { class: "btn sm", onclick: (ev) => act(ev.currentTarget, "setting", { key: "typical_views", value: Number(views.value) }, "Saved. Ratings updated.") }, "Save")) : null,
+    i.reading ? h("div", { class: "actions" }, h("button", { class: "btn", onclick: (ev) =>
+      act(ev.target, "campaign_recheck", { campaign_id: id }, "Checked again") }, "Check again")) : null);
+}
+
+function removeButton(id) {
+  const b = h("button", { class: "btn sm ghost" }, "Remove from my list");
+  b.onclick = () => { if (b.dataset.sure) { act(b, "campaign_remove", { campaign_id: id }, "Removed", () => { location.hash = "#/campaigns"; }); return; }
+    b.dataset.sure = "1"; b.textContent = "Tap again to remove"; };
+  return h("div", { style: "margin-top:18px" }, b);
+}
+
+function moreRulesCard(id) {
+  const box = h("textarea", { rows: 5, placeholder: "Paste rules you only see after joining (for example from the rules page)" });
+  return h("details", { class: "card" }, h("summary", {}, "Add more rules for this campaign"), box,
+    h("div", { class: "small muted", style: "margin-top:6px" }, "The bot adds them, checks the rules again and updates the rating."),
+    h("div", { class: "actions" }, h("button", { class: "btn", onclick: (ev) => { if (!box.value.trim()) { toast("Paste the rules text first", "bad"); return; }
+      act(ev.target, "campaign_rules_add", { campaign_id: id, text: box.value }, "Added. Reading the rules again…"); } }, "Add these rules")));
+}
 
 // The ONE screen after a paste (and again after changed rules): verdict, unclear items, facts,
 // rules, the downloads switch, Start clipping / Skip. Start only works once every unclear
 // item has an answer or is ignored.
+// The name after "Reklam för". By link it starts as whoever runs the campaign (often an agency),
+// so Ahmad can correct it to the streamer or brand the clip really advertises.
+function brandRow(id, i) {
+  const box = h("input", { value: i.brand || "", "aria-label": "Name shown after Reklam för", style: "flex:1;min-width:120px" });
+  return h("div", { style: "margin-top:12px" },
+    h("label", {}, 'Every clip says "Reklam för …" on screen and in the caption. Name to show:'),
+    h("div", { class: "row" }, box, h("button", { class: "btn sm", onclick: (ev) => { if (!box.value.trim()) { toast("Type a name", "bad"); return; }
+      act(ev.target, "campaign_brand", { campaign_id: id, brand: box.value.trim() }, "Saved"); } }, "Save")));
+}
+
 function confirmScreen(id, d) {
   const i = d.intake, v = d.verdict || { label: "checking", reason: "", reasons: [] };
   // while the AI has not read the rules, there are no real questions yet (only a code-only reading)
   const items = (i.reading ? [] : i.unclear).map((q) => ({ q, ignored: false,
     input: h("input", { placeholder: "Your answer", "aria-label": q, style: "flex:1;min-width:150px" }) }));
   const downloads = h("input", { type: "checkbox", checked: i.live_buffer_opt_in, style: "flex:none;margin-top:2px" });
-  const start = h("button", { class: "btn primary" }, "Start clipping");
+  const low = !!i.needs_confirm, dead = !i.reading && !i.can_start && !!i.start_blocked_by && v.rating === 0;
+  const start = h("button", { class: low ? "btn danger" : "btn primary" }, low ? "Start anyway" : "Start clipping");
   const skip = h("button", { class: "btn" }, "Skip");
   const hint = h("div", { class: "small muted", style: "margin-top:8px" });
   const refresh = () => {
     const open = items.filter((s) => !s.ignored && !s.input.value.trim()).length;
-    start.disabled = i.reading || open > 0;
+    start.disabled = i.reading || open > 0 || dead;
     hint.textContent = i.reading ? "The AI is still reading the rules. Press Check again in a minute."
+      : dead ? i.start_blocked_by
+      : low && !open ? `Rated ${v.rating} of 100, under your limit of ${v.min_rating}. Start anyway only if you are sure.`
       : open ? `Answer or ignore ${open} unclear item${open === 1 ? "" : "s"} to start.` : "";
   };
   const unclear = items.length ? h("div", { class: "card" },
@@ -579,7 +606,7 @@ function confirmScreen(id, d) {
   const fact = (value, label) => h("div", {}, h("b", {}, value), h("span", {}, label));
   const or = (x, f) => x === null || x === undefined ? "not stated" : f(x);
   const rules = ((d.rules && d.rules.summary) || []).filter((line) => !line.startsWith("UNCLEAR:"));
-  start.onclick = () => act(start, "campaign_start", { campaign_id: id,
+  start.onclick = () => act(start, "campaign_start", { campaign_id: id, start_anyway: low,
     answers: Object.fromEntries(items.filter((s) => !s.ignored && s.input.value.trim()).map((s) => [s.q, s.input.value.trim()])),
     ignore: items.filter((s) => s.ignored).map((s) => s.q), allow_downloads: downloads.checked }, null, (res) => {
       const r = res.result || {};
@@ -594,14 +621,8 @@ function confirmScreen(id, d) {
     h("h1", {}, d.campaign.title),
     i.rules_state === "changed" ? h("div", { class: "card" }, pill("Rules changed", "bad"),
       h("div", { class: "small", style: "margin-top:6px" }, "Posting for this campaign is paused until you tap Start clipping again.")) : null,
+    ratingCard(id, d),
     unclear,
-    h("div", { class: "card" },
-      h("div", { class: "row between" }, h("b", {}, "Verdict"), verdictPill(v)),
-      h("div", { style: "margin-top:6px" }, v.reason),
-      (v.reasons || []).length > 1 ? h("details", { style: "margin-top:8px" }, h("summary", { class: "small" }, "All reasons"),
-        h("ul", { class: "checks" }, v.reasons.map((r) => h("li", { class: "pass" }, r)))) : null,
-      i.reading ? h("div", { class: "actions" }, h("button", { class: "btn", onclick: (ev) =>
-        act(ev.target, "campaign_recheck", { campaign_id: id }, "Checked again") }, "Check again")) : null),
     h("div", { class: "card" }, h("b", {}, "Facts"),
       h("div", { class: "facts", style: "margin-top:10px;padding-top:0;border-top:0" },
         fact(or(i.pay_per_1k, money2), "per 1,000 views"),
@@ -610,7 +631,7 @@ function confirmScreen(id, d) {
         fact(or(i.max_per_clip, money), "most one clip can earn"),
         fact((i.post_platforms || []).join(", ") || "not stated", "platforms that count"),
         fact((i.streamers || []).join(", ") || "not stated", "streamer")),
-      h("div", { class: "small muted", style: "margin-top:12px" }, `Every clip says "Reklam för ${i.brand || ""}" on screen and in the caption.`)),
+      brandRow(id, i)),
     h("div", { class: "card" }, h("b", {}, "Rules"),
       rules.length && !i.reading ? h("ul", { class: "checks" }, rules.map((line) => h("li", { class: "pass" }, line)))
         : h("div", { class: "small muted" }, "The AI has not read the rules yet.")),
@@ -620,6 +641,8 @@ function confirmScreen(id, d) {
       h("div", { class: "small muted" }, i.tos_warning)),
     h("div", { class: "actions big" }, start, skip),
     hint,
+    moreRulesCard(id),
+    removeButton(id),
   ];
 }
 
@@ -665,6 +688,13 @@ function footageCard(id) {
 pages.campaign = async (main, id) => {
   const d = await view("campaign", id);
   const c = d.campaign, r = d.rules;
+  if (c.status === "ended") {                     // finished: kept for the record, nothing runs
+    main.append(h("h1", {}, c.title), h("div", { class: "card" }, pill("Finished"),
+      h("div", { style: "margin-top:6px" }, (d.verdict || {}).reason || "This campaign is over."),
+      h("div", { class: "small muted", style: "margin-top:6px" }, "No new clips are made for it. Clips you already posted stay in Posts.")),
+      removeButton(id));
+    return;
+  }
   if (d.intake && d.intake.needs_tap) {           // waiting for Start clipping / Skip: only that screen
     main.append(...confirmScreen(id, d).filter((x) => x !== null && x !== undefined));
     return;
@@ -676,9 +706,10 @@ pages.campaign = async (main, id) => {
         act(ev.target, "campaign_state", { campaign_id: id, state: "new" }, "Back on your list") }, "Look at it again"))));
     return;
   }
+  main.append(h("h1", {}, c.title), ratingCard(id, d));
   const json = h("textarea", { rows: 16, class: "mono" }, r ? JSON.stringify(r.checklist, null, 2) : "");
   main.append(...[
-    h("h1", {}, c.title), h("div", { class: "meta", style: "margin-bottom:16px" }, [c.org, c.status].filter(Boolean).join(", ") + ". ",
+    h("div", { class: "meta", style: "margin-bottom:16px" }, [c.org, c.status].filter(Boolean).join(", ") + ". ",
       c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener" }, "Content Rewards page") : null),
     d.renewal ? h("div", { class: "card" }, h("b", {}, "Looks like a renewal of: " + d.renewal.title),
       h("button", { class: "btn", onclick: (ev) => act(ev.target, "rules_reuse", { campaign_id: id, from_campaign_id: d.renewal.campaign_id }, "Rules copied; check them") }, "Reuse its rules")) : null,
@@ -711,7 +742,8 @@ pages.campaign = async (main, id) => {
           : pill(m.status, m.status === "selected" ? "ok" : "")),
         h("td", {}, `${mins(m.start_s)}-${mins(m.end_s)}`, m.score !== null && m.score !== undefined ? h("div", { class: "muted small" }, `score ${Math.round(m.score)}`) : null),
         h("td", {}, h("b", {}, m.hook || ""), h("div", { class: "muted small" }, m.reason || ""))))) : null))
-      : h("div", { class: "card muted" }, "No sources found yet.")].flat().filter((x) => x !== null && x !== undefined));
+      : h("div", { class: "card muted" }, "No sources found yet."),
+    moreRulesCard(id), removeButton(id)].flat().filter((x) => x !== null && x !== undefined));
 };
 
 pages.more = async (main) => {

@@ -242,3 +242,20 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 .chip.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
 .chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 @media (max-width: 560px) { .cc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* campaigns: rating first */
+.cc-top { display: flex; gap: 12px; align-items: flex-start; }
+.rate { flex: none; width: 64px; padding: 8px 4px; border-radius: 12px; text-align: center; background: var(--surface2); color: var(--text2); }
+.rate b { display: block; font: 700 26px/1 var(--display); font-variant-numeric: tabular-nums; }
+.rate span { display: block; font-size: 11px; margin-top: 4px; line-height: 1.15; }
+.rate.ok { background: var(--goodbg); color: var(--good); }
+.rate.warn { background: var(--warnbg); color: var(--warn); }
+.rate.bad { background: var(--badbg); color: var(--bad); }
+.cc-why { margin-top: 3px; color: var(--text2); }
+.cc-why.bad { color: var(--bad); }
+.cc.done { opacity: .6; }
+.fin { margin-top: 22px; }
+.fin > summary { cursor: pointer; font-weight: 600; padding: 10px 0; min-height: 44px; }
+.parts { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; padding: 12px 14px;
+  border-radius: var(--r-sm); background: var(--accent-soft); color: var(--text); }
