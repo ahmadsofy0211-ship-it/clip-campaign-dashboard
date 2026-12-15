@@ -581,7 +581,9 @@ function confirmScreen(id, d) {
   // while the AI has not read the rules, there are no real questions yet (only a code-only reading)
   const items = (i.reading ? [] : i.unclear).map((q) => ({ q, ignored: false,
     input: h("input", { placeholder: "Your answer", "aria-label": q, style: "flex:1;min-width:150px" }) }));
-  const downloads = h("input", { type: "checkbox", checked: i.live_buffer_opt_in, style: "flex:none;margin-top:2px" });
+  // ONE switch for all campaigns; asked here only when this campaign's footage needs it and it is still off
+  const askDownloads = !!i.footage_needs_downloads && !i.downloads_on;
+  const downloads = h("input", { type: "checkbox", checked: false, style: "flex:none;margin-top:2px" });
   const low = !!i.needs_confirm, dead = !i.reading && !i.can_start && !!i.start_blocked_by && v.rating === 0;
   const start = h("button", { class: low ? "btn danger" : "btn primary" }, low ? "Start anyway" : "Start clipping");
   const skip = h("button", { class: "btn" }, "Skip");
@@ -608,10 +610,10 @@ function confirmScreen(id, d) {
   const rules = ((d.rules && d.rules.summary) || []).filter((line) => !line.startsWith("UNCLEAR:"));
   start.onclick = () => act(start, "campaign_start", { campaign_id: id, start_anyway: low,
     answers: Object.fromEntries(items.filter((s) => !s.ignored && s.input.value.trim()).map((s) => [s.q, s.input.value.trim()])),
-    ignore: items.filter((s) => s.ignored).map((s) => s.q), allow_downloads: downloads.checked }, null, (res) => {
+    ignore: items.filter((s) => s.ignored).map((s) => s.q), allow_downloads: askDownloads && downloads.checked }, null, (res) => {
       const r = res.result || {};
-      toast(r.footage_queued ? "Started. The bot is fetching the campaign's footage."
-        : r.footage_needs_downloads ? "Started. Its footage is on Twitch, Kick or YouTube: allow downloads to fetch it."
+      toast(r.footage_queued ? "Started. The bot is finding the best moments."
+        : r.footage_needs_downloads ? "Started. You switched off fetching from Twitch, Kick and YouTube: switch it on again on this page."
         : "Started. Add footage on this page.", "ok");
       route();
     });
@@ -635,10 +637,10 @@ function confirmScreen(id, d) {
     h("div", { class: "card" }, h("b", {}, "Rules"),
       rules.length && !i.reading ? h("ul", { class: "checks" }, rules.map((line) => h("li", { class: "pass" }, line)))
         : h("div", { class: "small muted" }, "The AI has not read the rules yet.")),
-    h("div", { class: "card" },
+    askDownloads ? h("div", { class: "card" },
       h("label", { class: "row", style: "flex-wrap:nowrap;align-items:flex-start;margin-top:0" }, downloads,
-        h("span", {}, "Allow downloads from Twitch/Kick/YouTube for this campaign")),
-      h("div", { class: "small muted" }, i.tos_warning)),
+        h("span", {}, "You switched this off: let the bot fetch short parts from Twitch, Kick and YouTube again")),
+      h("div", { class: "small muted" }, "The bot never downloads a whole stream: only the few short parts the viewers clipped or replayed most. " + i.tos_warning)) : null,
     h("div", { class: "actions big" }, start, skip),
     hint,
     moreRulesCard(id),
@@ -665,21 +667,20 @@ function intakeCard(id, d) {
       h("button", { class: "btn", onclick: (ev) => act(ev.target, "budget_left", { campaign_id: id, amount: Number(left.value) }, "Saved") }, "Update budget left")),
     h("div", { class: "card" },
       h("b", {}, "Where footage comes from"), h("p", { class: "small" }, i.explainer),
-      i.live_buffer_opt_in
-        ? h("div", {}, pill("Stream downloads ON for this campaign", "warn"),
-            h("button", { class: "btn sm", onclick: (ev) => act(ev.target, "live_buffer", { campaign_id: id, on: false }, "Downloads off") }, "Switch off"))
-        : h("div", {}, h("p", { class: "small" }, h("b", {}, "Warning: "), i.tos_warning),
-            h("label", { class: "row" }, tos, "I accept this risk for this campaign"),
-            h("button", { class: "btn sm danger", onclick: (ev) => { if (!tos.checked) { toast("Tick the box first", "bad"); return; }
-              act(ev.target, "live_buffer", { campaign_id: id, on: true, accept_tos: true }, "Downloads on for this campaign"); } },
-              "Allow stream downloads"))));
+      i.downloads_on
+        ? h("details", {}, h("summary", { class: "small muted" }, "Stop the bot fetching from Twitch, Kick and YouTube"),
+            h("p", { class: "small" }, i.tos_warning),
+            h("button", { class: "btn sm", onclick: (ev) => act(ev.target, "setting", { key: "stream_downloads", value: false }, "Stopped for all campaigns") }, "Stop for all campaigns"))
+        : h("div", {}, pill("You stopped fetching from Twitch, Kick and YouTube", "warn"),
+            h("button", { class: "btn sm", onclick: (ev) => act(ev.target, "setting", { key: "stream_downloads", value: true }, "On again. The bot is finding the best moments.") },
+              "Switch on again"))));
 }
 
 function footageCard(id) {
-  const link = h("input", { placeholder: "Drive or Dropbox link, direct video link, or a file path on this PC" });
+  const link = h("input", { placeholder: "Channel link, video or clip link, Drive link, or a file path on this PC" });
   return h("div", { class: "card" },
-    h("label", {}, "Add footage the campaign provides"), link,
-    h("div", { class: "small muted" }, "The bot finds 3-5 moments and shows them under Sources. You pick one; only that one is cut and rendered."),
+    h("label", {}, "Add footage"), link,
+    h("div", { class: "small muted" }, "The bot finds 3-5 moments and shows them under Sources. You pick one; only that one is cut and rendered. From a channel or a long video it takes only short parts, never the whole stream."),
     h("button", { class: "btn", onclick: (ev) => { if (!link.value.trim()) { toast("Paste a link or path", "bad"); return; }
       act(ev.target, "footage_add", { campaign_id: id, link: link.value.trim() }, "Queued: finding moments (this can take a few minutes)"); } },
       "Find moments"));
@@ -728,10 +729,15 @@ pages.campaign = async (main, id) => {
         act(ev.target, "rules_save", { campaign_id: id, checklist: v }, "Checklist saved and confirmed"); } }, "Save checklist")) : null,
     h("h2", {}, "Footage"),
     footageCard(id),
+    ...(d.footage || []).map((f) => h("div", { class: "card" },
+      h("div", { class: "row between" }, h("b", {}, f.state === "failed" ? "The bot could not use this footage" : "Working on footage"),
+        pill(f.state === "failed" ? "Stopped" : "Working", f.state === "failed" ? "bad" : "")),
+      h("div", { class: "small", style: "margin-top:6px" }, f.message),
+      h("div", { class: "muted small", style: "overflow-wrap:anywhere" }, f.link))),
     h("h2", {}, "Sources"),
     d.sources.length ? d.sources.map((s) => h("div", { class: "card" },
       h("div", { class: "row between" }, s.platform === "file"
-        ? h("b", {}, (s.video_id || "").startsWith("pick:") ? "Picked window" : "Provided footage")
+        ? h("b", {}, (s.video_id || "").startsWith("pick:") ? "Picked window" : s.detail && s.detail.batch ? "Short part of the stream" : "Provided footage")
         : h("a", { href: s.url, target: "_blank", rel: "noopener" }, `${s.channel} on ${s.platform}`), pill(s.status, s.status === "rejected" ? "bad" : "")),
       h("div", { class: "small" }, s.title), h("div", { class: "muted small" }, `${when(s.published_at)}, ${Math.round((s.duration_s || 0) / 60)} min`),
       ...Object.entries(s.detail || {}).filter(([k]) => k.endsWith("_check") || k === "rejected").map(([, v]) => pill(String(v), "warn")),
