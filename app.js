@@ -339,6 +339,8 @@ async function clipCard(e, accounts, i, total, posting) {
         h("button", { class: "btn sm ghost", "aria-label": "Next clip", onclick: () => go(1) }, "›")) : null),
     url ? h("video", { src: url, controls: true, playsinline: true, preload: "metadata" })
       : h("div", { class: "empty" }, LOCAL ? "No preview" : "Watch this clip on your PC dashboard (videos stay on your PC)"),
+    (e.edit_summary || []).length ? h("p", { class: "small muted", style: "margin-top:10px" },
+      e.edit_summary.join(" · ")) : null,
     blocked ? h("div", { class: "row", style: "margin-top:12px" }, pill("Can't post", "bad"),
       h("span", { class: "small" }, firstFail ? firstFail.label : "a rule check failed")) : null,
     post,
