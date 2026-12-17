@@ -23,6 +23,11 @@ function h(tag, attrs = {}, ...kids) {
     n.append(k.nodeType ? k : document.createTextNode(String(k)));
   return n;
 }
+// Where Ahmad finds campaigns to join: Content Rewards' public list. Only a link he opens
+// himself in his own browser, in a new tab. The bot never logs in there and never opens Whop.
+const FIND_CAMPAIGNS_URL = "https://contentrewards.com/discover";
+const findCampaigns = (cls = "btn") =>
+  h("a", { class: cls, href: FIND_CAMPAIGNS_URL, target: "_blank", rel: "noopener" }, "Get new campaigns");
 const money = (v) => v === null || v === undefined ? "-" : "$" + Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const money2 = (v) => "$" + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tokens = (n) => { n = Number(n || 0); return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n); };
@@ -227,7 +232,7 @@ function reminderBanner(r) {
   const later = h("button", { class: "btn sm ghost" }, "Not now");
   later.onclick = () => act(later, "reminder_dismiss", {}, "Hidden for 7 days", () => document.getElementById("reminder")?.remove());
   $("#main").before(h("div", { id: "reminder", class: "banner" }, h("span", { style: "flex:1;min-width:180px" }, r.text),
-    h("a", { class: "btn sm primary", href: "#/add" }, "Add campaign"), later));
+    findCampaigns("btn sm"), h("a", { class: "btn sm primary", href: "#/add" }, "Add campaign"), later));
 }
 
 function head(title, sub) { return h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", {}, sub) : null); }
@@ -464,12 +469,13 @@ function ratingBig(v) {
 pages.campaigns = async (main) => {
   const d = await view("campaigns");
   main.append(head("Campaigns", "Add the campaigns you joined. The bot rates them and removes finished ones."),
-    h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign")));
+    h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign"),
+      findCampaigns()));
   const by = (g) => d.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
   const waiting = by("waiting"), active = by("active"), finished = by("finished");
   if (!d.length) {
     main.append(h("div", { class: "empty" }, h("b", {}, "No campaigns yet."),
-      "Join a campaign on Content Rewards, then press Add campaign and paste its link."));
+      "Press Get new campaigns, join one on Content Rewards, then press Add campaign and paste its link."));
     return;
   }
   const group = (title, rows, note) => rows.length ? [h("h2", {}, `${title} (${rows.length})`),
@@ -527,7 +533,7 @@ pages.add = async (main) => {
     h("div", { class: "card" }, h("label", { style: "margin-top:0" }, "Paste the campaign link or the whole campaign page"), box,
       h("div", { class: "small muted", style: "margin-top:8px" },
         "A link: the bot reads that one public page, logged out. Pasted text: use this for rules you only see after joining. The bot never logs in to Content Rewards and never opens Whop."),
-      h("div", { class: "actions" }, go)));
+      h("div", { class: "actions" }, go, findCampaigns())));
 };
 
 // The rating block: the number, why, and each part with its own word.
