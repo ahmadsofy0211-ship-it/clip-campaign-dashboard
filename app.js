@@ -468,14 +468,14 @@ function ratingBig(v) {
 
 pages.campaigns = async (main) => {
   const d = await view("campaigns");
-  main.append(head("Campaigns", "Add the campaigns you joined. The bot rates them and removes finished ones."),
+  main.append(head("Campaigns", "New ones arrive when you type /check-in in Claude. The bot rates them and removes finished ones."),
     h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign"),
       findCampaigns()));
   const by = (g) => d.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
   const waiting = by("waiting"), active = by("active"), finished = by("finished");
   if (!d.length) {
     main.append(h("div", { class: "empty" }, h("b", {}, "No campaigns yet."),
-      "Press Get new campaigns, join one on Content Rewards, then press Add campaign and paste its link."));
+      "Type /check-in in Claude: it finds, joins and rates campaigns for you. Or join one yourself and press Add campaign."));
     return;
   }
   const group = (title, rows, note) => rows.length ? [h("h2", {}, `${title} (${rows.length})`),
