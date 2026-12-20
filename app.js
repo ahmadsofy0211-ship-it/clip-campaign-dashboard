@@ -222,19 +222,8 @@ function topFlags(d) {
     a.querySelector(".badge")?.remove();
     if (n) a.append(h("span", { class: `badge ${urgent ? "urgent" : ""}` }, n));
   };
-  reminderBanner(d.campaign_reminder);
   badge("queue", d.queue.to_review);
   badge("posts", d.queue.to_submit, true);
-}
-
-// Weekly nudge, on every screen: get new campaigns. "Not now" hides it for 7 days.
-function reminderBanner(r) {
-  document.getElementById("reminder")?.remove();
-  if (!r || !r.show) return;
-  const later = h("button", { class: "btn sm ghost" }, "Not now");
-  later.onclick = () => act(later, "reminder_dismiss", {}, "Hidden for 7 days", () => document.getElementById("reminder")?.remove());
-  $("#main").before(h("div", { id: "reminder", class: "banner" }, h("span", { style: "flex:1;min-width:180px" }, r.text),
-    findCampaigns("btn sm"), h("a", { class: "btn sm primary", href: "#/add" }, "Add campaign"), later));
 }
 
 function head(title, sub) { return h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", {}, sub) : null); }
