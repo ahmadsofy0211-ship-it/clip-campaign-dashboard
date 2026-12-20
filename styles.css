@@ -237,6 +237,18 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 .cc-bar i.warn { background: var(--warn); }
 .cc-bar i.bad { background: var(--bad); }
 .cc-notes { margin-top: 6px; }
+
+/* pictures of the rules, before they are sent */
+.pick { position: relative; color: var(--text); font-size: 15px; margin: 0; }
+.pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; padding: 0; }
+.pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pics { display: flex; flex-wrap: wrap; gap: 8px; }
+.pics:not(:empty) { margin-top: 10px; }
+.pic { position: relative; width: 84px; height: 112px; padding: 0; border: 1px solid var(--line2); border-radius: var(--r-sm); overflow: hidden;
+  background: var(--surface2); cursor: pointer; }
+.pic img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.pic span { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 999px; background: var(--bg); color: var(--text);
+  line-height: 20px; text-align: center; }
 .cc-warn { color: var(--warn); margin-top: 6px; }
 .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); color: var(--text2); }
 .chip.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }

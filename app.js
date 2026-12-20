@@ -25,7 +25,7 @@ function h(tag, attrs = {}, ...kids) {
 }
 // Where Ahmad finds campaigns to join: Content Rewards' public list. Only a link he opens
 // himself in his own browser, in a new tab. The bot never logs in there and never opens Whop.
-const FIND_CAMPAIGNS_URL = "https://contentrewards.com/discover";
+const FIND_CAMPAIGNS_URL = "https://contentrewards.com/reach";
 const findCampaigns = (cls = "btn") =>
   h("a", { class: cls, href: FIND_CAMPAIGNS_URL, target: "_blank", rel: "noopener" }, "Get new campaigns");
 const money = (v) => v === null || v === undefined ? "-" : "$" + Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -68,7 +68,8 @@ async function view(name, id) {
   return data.data;
 }
 
-async function command(kind, payload) {
+// wait: how many times to look for the answer (every 4 seconds); 0 = send it and go on
+async function command(kind, payload, wait = 45) {
   if (LOCAL) {
     const r = await fetch("/api/command", { method: "POST",
       headers: { "Content-Type": "application/json", "X-CCB-Token": localToken() },
@@ -79,8 +80,9 @@ async function command(kind, payload) {
   }
   const { data, error } = await sb.from("ccb_commands").insert({ kind, payload }).select("id").single();
   if (error) { toast(error.message, "bad"); return null; }
+  if (!wait) return { ok: true };
   toast("Sent to your PC…");
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < wait; i++) {
     await new Promise((r) => setTimeout(r, 4000));
     const { data: row } = await sb.from("ccb_commands").select("result").eq("id", data.id).single();
     if (row && row.result) {
@@ -476,18 +478,20 @@ function ratingBig(v) {
 
 pages.campaigns = async (main) => {
   const d = await view("campaigns");
-  main.append(head("Campaigns", "New ones arrive when you type /check-in in Claude. The bot rates them and removes finished ones."),
+  main.append(head("Campaigns", "Type /check-in in Claude to get new recommendations. Join one, send a picture of its rules, and the bot does the rest."),
     h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign"),
       findCampaigns()));
   const by = (g) => d.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
+  const suggested = d.filter((c) => c.group === "suggested");
   const waiting = by("waiting"), active = by("active"), finished = by("finished");
   if (!d.length) {
     main.append(h("div", { class: "empty" }, h("b", {}, "No campaigns yet."),
-      "Type /check-in in Claude: it finds, joins and rates campaigns for you. Or join one yourself and press Add campaign."));
+      "Type /check-in in Claude: the campaigns it recommends show up here."));
     return;
   }
   const group = (title, rows, note) => rows.length ? [h("h2", {}, `${title} (${rows.length})`),
     note ? h("div", { class: "small muted", style: "margin:-6px 0 10px" }, note) : null, ...rows.map(campaignCard)] : [];
+  if (suggested.length) main.append(h("h2", {}, `Recommended for you (${suggested.length})`), ...suggested.map(suggestedCard));
   main.append(...[...group("Waiting for you", waiting, "Look at each one, then Start clipping or Skip."),
     ...group("Active", active)].filter(Boolean));
   if (finished.length) main.append(h("details", { class: "fin" }, h("summary", {}, `Finished (${finished.length})`),
@@ -495,21 +499,35 @@ pages.campaigns = async (main) => {
     ...finished.map(campaignCard)));
 };
 
-// One card per campaign: the rating first, one line why, then the facts that matter.
-function campaignCard(c) {
+function campaignFacts(c) {
   const has = (v) => v !== null && v !== undefined;
-  const v = c.group === "finished" ? { label: "bad", rating: 0 } : { label: c.rating_label, rating: c.rating };
   const tile = (name, value, extra) => h("div", { class: "cc-tile" }, h("div", { class: "cc-l" }, name),
     h("div", { class: "cc-v" }, value), extra || null);
   const pct = c.budget_left_pct;
   const bar = has(pct) ? h("div", { class: "cc-bar" }, h("i", { class: pct < 10 ? "bad" : pct < 30 ? "warn" : "ok", style: `width:${pct}%` })) : null;
   const usd = (x) => Number.isInteger(x) ? money(x) : money2(x);
-  const tiles = h("div", { class: "cc-tiles" },
+  return h("div", { class: "cc-tiles" },
     tile("Pay per 1,000", has(c.pay_per_1k) && c.pay_per_1k > 0 ? money2(c.pay_per_1k) : c.pay_type === "pool" ? "prize pool" : "not stated"),
     tile("Pays from", has(c.threshold_views) ? `${c.threshold_views.toLocaleString()} views` : has(c.min_payout) && c.min_payout > 0 ? usd(c.min_payout) : "not stated"),
     tile("Max per clip", has(c.max_per_clip) && c.max_per_clip > 0 ? money(c.max_per_clip) : "no limit"),
     tile("Budget left", has(c.budget_left_now) ? money(Math.round(c.budget_left_now)) : "unknown", bar));
-  const chips = (c.platforms || []).map((p) => h("span", { class: "chip" }, PLATFORM_NAME[p] || p[0].toUpperCase() + p.slice(1)));
+}
+const platformChips = (c) => (c.platforms || []).map((p) => h("span", { class: "chip" }, PLATFORM_NAME[p] || p[0].toUpperCase() + p.slice(1)));
+
+// Recommended in a check-in: he joins it on Content Rewards, then sends a picture of the rules.
+const joinLink = (url) => h("a", { class: "btn primary", href: url, target: "_blank", rel: "noopener" }, "Join on Content Rewards");
+function suggestedCard(c) {
+  return h("div", { class: "card" },
+    h("b", { class: "cc-title" }, c.title),
+    c.advice ? h("div", { class: "small cc-why" }, c.advice) : null,
+    campaignFacts(c),
+    h("div", { class: "row", style: "gap:6px;margin-top:10px" }, ...platformChips(c)),
+    h("div", { class: "actions" }, joinLink(c.url), h("a", { class: "btn", href: `#/campaign/${c.id}` }, "I joined: send the rules")));
+}
+
+// One card per campaign: the rating first, one line why, then the facts that matter.
+function campaignCard(c) {
+  const v = c.group === "finished" ? { label: "bad", rating: 0 } : { label: c.rating_label, rating: c.rating };
   const state = c.group === "finished" ? pill("Finished")
     : c.group === "active" ? pill("Clipping", "ok")
     : c.rules_state === "changed" ? pill("Rules changed: look again", "bad") : pill("Waiting for you", "warn");
@@ -519,8 +537,8 @@ function campaignCard(c) {
     h("div", { class: "cc-top" }, ratingBig(v),
       h("div", { style: "min-width:0;flex:1" }, h("b", { class: "cc-title" }, c.title),
         h("div", { class: `small cc-why ${c.rating_label === "bad" && c.group !== "finished" ? "bad" : ""}` }, why))),
-    c.group === "finished" ? null : tiles,
-    h("div", { class: "row between", style: "margin-top:10px" }, h("div", { class: "row", style: "gap:6px" }, ...chips), state));
+    c.group === "finished" ? null : campaignFacts(c),
+    h("div", { class: "row between", style: "margin-top:10px" }, h("div", { class: "row", style: "gap:6px" }, ...platformChips(c)), state));
 }
 
 // One box, two ways: the campaign's link, or everything the page says.
@@ -571,9 +589,103 @@ function removeButton(id) {
   return h("div", { style: "margin-top:18px" }, b);
 }
 
+// ---------- a picture of the rules ----------
+// A screenshot is cut into parts here, small enough to send (one command may hold 200,000
+// characters) and sharp enough to read. The PC puts them together again.
+const PART_SIDE = 1500, PART_OVERLAP = 80, PART_CHARS = 180000, MAX_PARTS = 8;
+
+async function cutPicture(file) {
+  const img = new Image(), url = URL.createObjectURL(file);
+  try {
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error("That file is not a picture. Send a screenshot.")); img.src = url; });
+    const scale = Math.min(1, PART_SIDE / img.naturalWidth);
+    const w = Math.round(img.naturalWidth * scale), tall = Math.round(img.naturalHeight * scale), parts = [];
+    for (let top = 0; top < tall; top += PART_SIDE - PART_OVERLAP) {
+      const high = Math.min(PART_SIDE, tall - top);
+      if (top && high <= PART_OVERLAP) break;                       // already on the part before
+      let data = "", shrink = 1, q = 0.85;
+      do {
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * shrink)); c.height = Math.max(1, Math.round(high * shrink));
+        const x = c.getContext("2d");
+        x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+        x.drawImage(img, 0, top / scale, img.naturalWidth, high / scale, 0, 0, c.width, c.height);
+        data = c.toDataURL("image/jpeg", q).split(",")[1] || "";
+        if (q > 0.5) q -= 0.15; else shrink *= 0.85;
+      } while (data.length > PART_CHARS);
+      parts.push(data);
+    }
+    return parts;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function sendPictures(id, files) {
+  const parts = [];
+  for (const f of files) parts.push(...await cutPicture(f));
+  if (parts.length > MAX_PARTS) throw new Error("That is too much for one go. Send fewer or shorter pictures.");
+  const batch = crypto.randomUUID().replace(/-/g, "");
+  let res = null;
+  for (let n = 1; n <= parts.length; n++) {
+    res = await command("campaign_rules_add", { campaign_id: id, picture: parts[n - 1], batch, n, of: parts.length }, n < parts.length ? 0 : 90);
+    if (!res) return null;                                          // command() already said why
+  }
+  if (!(res.result || {}).read) throw new Error("A part of the picture did not arrive. Send it again.");
+  return res;
+}
+
+function pictureBox(id) {
+  const files = [];
+  const pick = h("input", { type: "file", accept: "image/*", multiple: true, "aria-label": "Choose pictures of the rules" });
+  const list = h("div", { class: "pics" });
+  const send = h("button", { class: "btn primary", disabled: true }, "Send the rules");
+  const draw = () => {
+    list.replaceChildren(...files.map((f, i) => h("button", { class: "pic", title: "Take it away",
+      "aria-label": `Take away picture ${i + 1}`, onclick: () => { URL.revokeObjectURL(f.url); files.splice(i, 1); draw(); } },
+      h("img", { src: f.url, alt: `Picture ${i + 1}` }), h("span", {}, "×"))));
+    send.disabled = !files.length;
+  };
+  const add = (found) => { for (const file of found) if (/^image\//.test(file.type)) files.push({ file, url: URL.createObjectURL(file) }); draw(); };
+  pick.onchange = () => { add(pick.files); pick.value = ""; };
+  const box = h("div", {}, h("label", { class: "btn pick" }, "Choose pictures", pick), list,
+    h("div", { class: "small muted", style: "margin-top:8px" }, "Several pictures are fine. On your PC you can also copy a screenshot and press Ctrl+V here."),
+    h("div", { class: "actions" }, send));
+  const paste = (ev) => {
+    if (!document.body.contains(box)) { document.removeEventListener("paste", paste); return; }
+    const found = [...((ev.clipboardData || {}).files || [])];
+    if (found.length) { ev.preventDefault(); add(found); }
+  };
+  document.addEventListener("paste", paste);
+  send.onclick = async () => {
+    send.disabled = pick.disabled = true; send.textContent = "Reading the rules… one or two minutes";
+    try {
+      if (await sendPictures(id, files.map((f) => f.file))) { toast("Done. The rules are in and the campaign has its score.", "ok"); route(); return; }
+    } catch (e) { toast(e.message, "bad"); }
+    send.disabled = pick.disabled = false; send.textContent = "Send the rules";
+  };
+  return box;
+}
+
+// A recommended campaign: join it, send its rules, done.
+function joinScreen(id, d) {
+  const skip = h("button", { class: "btn" }, "Not for me");
+  skip.onclick = () => act(skip, "campaign_skip", { campaign_id: id }, "Skipped", () => { location.hash = "#/campaigns"; });
+  return [
+    h("h1", {}, d.campaign.title),
+    d.suggested.why ? h("p", { class: "meta", style: "margin-bottom:16px" }, d.suggested.why) : null,
+    h("div", { class: "card" }, h("b", {}, "1. Join it"),
+      h("div", { class: "small muted", style: "margin-top:4px" }, "Open it and press Join Campaign there."),
+      h("div", { class: "actions" }, joinLink(d.suggested.link), skip)),
+    h("div", { class: "card" }, h("b", {}, "2. Send a picture of the rules"),
+      h("div", { class: "small muted", style: "margin:4px 0 12px" }, "Take a screenshot of all the rules. The bot reads them, follows them and gives the campaign a score."),
+      pictureBox(id)),
+  ];
+}
+
 function moreRulesCard(id) {
   const box = h("textarea", { rows: 5, placeholder: "Paste rules you only see after joining (for example from the rules page)" });
-  return h("details", { class: "card" }, h("summary", {}, "Add more rules for this campaign"), box,
+  return h("details", { class: "card" }, h("summary", {}, "Add more rules for this campaign"),
+    h("label", {}, "A picture of the rules"), pictureBox(id),
+    h("label", { style: "margin-top:18px" }, "Or the text"), box,
     h("div", { class: "small muted", style: "margin-top:6px" }, "The bot adds them, checks the rules again and updates the rating."),
     h("div", { class: "actions" }, h("button", { class: "btn", onclick: (ev) => { if (!box.value.trim()) { toast("Paste the rules text first", "bad"); return; }
       act(ev.target, "campaign_rules_add", { campaign_id: id, text: box.value }, "Added. Reading the rules again…"); } }, "Add these rules")));
@@ -712,6 +824,10 @@ pages.campaign = async (main, id) => {
       removeButton(id));
     return;
   }
+  if (d.suggested) {                              // recommended: join it and send the rules
+    main.append(...joinScreen(id, d).filter(Boolean));
+    return;
+  }
   if (d.intake && d.intake.needs_tap) {           // waiting for Start clipping / Skip: only that screen
     main.append(...confirmScreen(id, d).filter((x) => x !== null && x !== undefined));
     return;
@@ -770,7 +886,7 @@ pages.campaign = async (main, id) => {
 
 pages.more = async (main) => {
   main.append(head("More"), h("div", { class: "links" },
-    h("a", { href: "#/accounts" }, "Accounts", h("span", {}, "audience % and daily limits")),
+    h("a", { href: "#/accounts" }, "Accounts", h("span", {}, "which channels, and daily limits")),
     h("a", { href: "#/results" }, "Results", h("span", {}, "views and earnings per campaign")),
     h("a", { href: "#/settings" }, "Settings", h("span", {}, "spend cap, posting hours, log"))),
     !LOCAL ? h("button", { class: "btn ghost", onclick: async () => { await sb.auth.signOut(); location.reload(); } }, "Sign out") : null);
@@ -778,23 +894,21 @@ pages.more = async (main) => {
 
 pages.accounts = async (main) => {
   const d = await view("accounts");
-  main.append(head("Accounts", "The audience % comes from each app's analytics (US, UK, CA, AU, NZ)."));
+  main.append(head("Accounts", "The channels the bot may post to."));
   for (const a of d) {
-    const pct = h("input", { type: "number", min: 0, max: 100, value: a.native_english_pct ?? "" });
     const niche = h("input", { value: a.niche || "" });
     const cap = h("input", { type: "number", min: 0, max: 10, value: a.daily_cap });
     const on = h("input", { type: "checkbox", checked: !!a.enabled });
     main.append(h("div", { class: "card" }, h("div", { class: "row between" }, h("b", {}, `${a.platform} ${a.username}`),
       h("span", { class: "muted small" }, `${a.posts_24h} posts in 24 h`)),
-      h("label", {}, "Audience in US/UK/CA/AU/NZ, % (from the app's analytics)"), pct,
       a.measured_audience ? h("p", { class: "small" }, `Measured by the bot: ${audienceText(a.measured_audience)}, ` +
         `${a.measured_audience.clips} ${a.measured_audience.clips === 1 ? "clip" : "clips"}.` +
         (a.measured_audience.enough ? "" : " Too few views to trust yet.")) : null,
-      a.direct && !a.measured_audience ? h("p", { class: "small muted" }, "The bot shows the real number here about 3 days after the first clip.") : null,
+      a.direct && !a.measured_audience ? h("p", { class: "small muted" }, "The bot shows where this channel's viewers live here, about 3 days after the first clip.") : null,
       h("label", {}, "Niche"), niche, h("label", {}, "Max posts per day"), cap,
       h("label", { class: "row" }, on, "Use this account"),
       h("button", { class: "btn primary", onclick: (ev) => act(ev.target, "account", { account_id: a.id,
-        native_english_pct: pct.value === "" ? null : Number(pct.value), niche: niche.value, daily_cap: Number(cap.value), enabled: on.checked ? 1 : 0 }, "Saved") }, "Save")));
+        niche: niche.value, daily_cap: Number(cap.value), enabled: on.checked ? 1 : 0 }, "Saved") }, "Save")));
   }
 };
 
