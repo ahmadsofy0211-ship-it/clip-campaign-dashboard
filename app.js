@@ -69,7 +69,8 @@ async function view(name, id) {
 }
 
 // wait: how many times to look for the answer (every 4 seconds); 0 = send it and go on
-async function command(kind, payload, wait = 45) {
+// quiet: no "Sent to your PC" message, for small taps that already show their result
+async function command(kind, payload, wait = 45, quiet = false) {
   if (LOCAL) {
     const r = await fetch("/api/command", { method: "POST",
       headers: { "Content-Type": "application/json", "X-CCB-Token": localToken() },
@@ -81,7 +82,7 @@ async function command(kind, payload, wait = 45) {
   const { data, error } = await sb.from("ccb_commands").insert({ kind, payload }).select("id").single();
   if (error) { toast(error.message, "bad"); return null; }
   if (!wait) return { ok: true };
-  toast("Sent to your PC…");
+  if (!quiet) toast("Sent to your PC…");
   for (let i = 0; i < wait; i++) {
     await new Promise((r) => setTimeout(r, 4000));
     const { data: row } = await sb.from("ccb_commands").select("result").eq("id", data.id).single();
@@ -478,15 +479,66 @@ pages.campaigns = async (main) => {
       "Type /check-in in Claude: the campaigns it recommends show up here."));
     return;
   }
-  const group = (title, rows, note) => rows.length ? [h("h2", {}, `${title} (${rows.length})`),
-    note ? h("div", { class: "small muted", style: "margin:-6px 0 10px" }, note) : null, ...rows.map(campaignCard)] : [];
-  if (suggested.length) main.append(h("h2", {}, `Recommended for you (${suggested.length})`), ...suggested.map(suggestedCard));
-  main.append(...[...group("Waiting for you", waiting, "Look at each one, then Start clipping or Skip."),
-    ...group("Active", active)].filter(Boolean));
-  if (finished.length) main.append(h("details", { class: "fin" }, h("summary", {}, `Finished (${finished.length})`),
-    h("div", { class: "small muted", style: "margin:6px 0 10px" }, "Budget used up, paused or past the end date. No new clips are made for these."),
-    ...finished.map(campaignCard)));
+  const note = (text, top) => h("div", { class: "small muted", style: `margin:${top} 0 10px` }, text);
+  main.append(
+    campaignGroup("section", "h2", "Recommended for you", suggested, suggestedCard),
+    campaignGroup("section", "h2", "Waiting for you", waiting, campaignCard, note("Look at each one, then Start clipping or Skip.", "-6px")),
+    campaignGroup("section", "h2", "Active", active, campaignCard),
+    campaignGroup("details", "summary", "Finished", finished, campaignCard,
+      note("Budget used up, paused or past the end date. No new clips are made for these.", "6px")));
 };
+
+// One group of cards with its count, each card with a trash button. An empty group is hidden.
+function campaignGroup(tag, headTag, title, rows, card, note) {
+  const count = h("span");
+  const cards = rows.map((c) => trashable(c, card(c), recount));
+  const box = h(tag, { class: tag === "details" ? "fin" : null }, h(headTag, {}, `${title} (`, count, ")"), note || null, ...cards);
+  function recount() {
+    const n = cards.filter((x) => !x.hidden).length;
+    count.textContent = String(n); box.hidden = !n;
+  }
+  recount();
+  return box;
+}
+
+// Trash: one tap takes the campaign off the list at once, with Undo. Nothing is deleted. A
+// campaign the bot is clipping for asks for a second tap, because its clips stop.
+const trashed = new Set();      // still shown by the PC's last update, already gone here
+function trashIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6");
+  svg.append(path);
+  return svg;
+}
+function trashable(c, card, recount) {
+  const btn = h("button", { class: "trash", type: "button", title: "Trash", "aria-label": `Trash ${c.title}` }, trashIcon());
+  const box = h("div", { class: "cwrap" }, card, btn);
+  box.hidden = trashed.has(c.id);
+  const show = (on) => { if (on) trashed.delete(c.id); else trashed.add(c.id); box.hidden = !on; recount(); };
+  const calm = () => { delete btn.dataset.sure; btn.replaceChildren(trashIcon()); };
+  btn.onclick = async () => {
+    if (c.group === "active" && !btn.dataset.sure) {
+      btn.dataset.sure = "1"; btn.replaceChildren("Stop and trash?");
+      setTimeout(calm, 5000);
+      return;
+    }
+    calm(); show(false);
+    undoToast(`Trashed: ${c.title}`, async () => {
+      show(true);
+      if (!await command("campaign_state", { campaign_id: c.id, state: c.owner_state }, 45, true)) show(false);
+    });
+    if (!await command("campaign_remove", { campaign_id: c.id }, 45, true)) show(true);
+  };
+  return box;
+}
+function undoToast(msg, undo) {
+  const t = h("div", { class: "toast ok undo" }, h("span", {}, msg),
+    h("button", { class: "btn sm", type: "button", onclick: () => { t.remove(); undo(); } }, "Undo"));
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), 9000);
+}
 
 function campaignFacts(c) {
   const has = (v) => v !== null && v !== undefined;

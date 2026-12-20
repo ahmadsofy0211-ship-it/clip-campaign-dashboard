@@ -269,3 +269,11 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 .fin { margin-top: 22px; }
 .fin > summary { cursor: pointer; font-weight: 600; padding: 10px 0; min-height: 44px; }
 .parts { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.cwrap { position: relative; }
+.cwrap .cc-title { display: block; padding-right: 44px; }
+.trash { position: absolute; top: 8px; right: 8px; min-width: 40px; height: 40px; padding: 0 10px; display: grid; place-items: center;
+  border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.trash svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.trash:hover, .trash:focus-visible { background: var(--surface2); color: var(--bad); }
+.trash[data-sure] { background: var(--bad); color: #fff; font-weight: 600; }
+.toast.undo { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
