@@ -270,6 +270,11 @@ const MANUAL_NOTE = {
   instagram: "After posting, you switch on the paid partnership label in the Instagram app. The Posts page shows the taps. Do it before you submit the link.",
   youtube: "The video is uploaded as private. You switch on paid promotion and make it public in the YouTube app. The Posts page shows the taps.",
 };
+// A channel the bot uploads to directly (no PostPeer): it sets the label itself.
+const directNote = (a) => a.first_private
+  ? "First clip on this channel: it goes up as private, with paid promotion on. You check it once and make it public. The Posts page shows the taps."
+  : "Goes straight to YouTube: public, with paid promotion on.";
+const audienceText = (m) => `${m.tier1_pct}% of viewers in US, UK, CA, AU, NZ (${m.views.toLocaleString()} views with a known country)`;
 
 // One click from Ahmad posts the clip. TikTok: who-can-see has NO default and only offers what
 // TikTok allows the account, the paid-promotion toggle is on and locked, and TikTok's consent
@@ -305,7 +310,7 @@ function postPanel(e, accounts, posting, blocked) {
     h("div", { class: "small muted" }, "Test mode is on: nothing is sent. Switch this on to really post this one clip. Test mode stays on for everything else.")) : null;
   const sync = () => {
     tt.hidden = !isTT();
-    note.textContent = MANUAL_NOTE[chosen().platform] || ""; note.hidden = !note.textContent;
+    note.textContent = chosen().direct ? directNote(chosen()) : MANUAL_NOTE[chosen().platform] || ""; note.hidden = !note.textContent;
     btn.disabled = blocked || !acc.value || (isTT() && !privacy.value);
     btn.textContent = !posting.dry_run || real.checked ? "Post for real" : "Post (test only)";
   };
@@ -373,7 +378,7 @@ pages.posts = async (main) => {
   main.append(head("Posts", "Submit each new post on Content Rewards within 30 minutes."));
   if (!d.length) { main.append(h("div", { class: "empty" }, h("b", {}, "Nothing posted yet."), "Approved clips show up here once they go out.")); return; }
   for (const p of d) {
-    const due = p.state === "posted" && !p.submitted_at;
+    const due = p.state === "posted" && !p.submitted_at && !p.refused;
     const cd = h("div", { class: "countdown" });
     if (due && p.submit_deadline) {
       const tick = () => {
@@ -386,30 +391,33 @@ pages.posts = async (main) => {
     const earn = h("input", { type: "number", step: "0.01", placeholder: "Earnings $", value: p.earnings_cents ? p.earnings_cents / 100 : "" });
     main.append(h("div", { class: "card" },
       h("div", { class: "row between" }, h("b", {}, p.campaign_title || p.campaign_id),
-        pill(POST_STATE[p.state] || p.state, p.state === "posted" ? "ok" : ["failed", "unknown"].includes(p.state) ? "bad" : "")),
+        pill(p.refused ? "Not accepted" : POST_STATE[p.state] || p.state, p.refused ? "bad" : p.state === "posted" ? "ok" : ["failed", "unknown"].includes(p.state) ? "bad" : "")),
       h("div", { class: "meta" }, `${PLATFORM_NAME[p.platform] || p.platform} ${p.username || ""}, ${when(p.posted_at || p.queued_at)}` +
         (p.views ? `, ${p.views.toLocaleString()} views` : "")),
+      p.audience ? h("div", { class: "meta" }, audienceText(p.audience)) : null,
+      p.refused ? h("p", { class: "small" }, h("b", {}, "YouTube did not accept this video. There is nothing to submit."),
+        " Open YouTube Studio to see why.") : null,
       due ? cd : null,
       // Instagram / YouTube: the paid-promotion setting is switched on by hand BEFORE the link is
       // submitted. Until Ahmad confirms, there is no Copy link and no Mark submitted.
       p.needs_paid_label ? h("div", { style: "margin-top:10px" },
-        h("b", {}, `First: switch on paid promotion in the ${PLATFORM_NAME[p.platform] || p.platform} app`),
+        h("b", {}, p.paid_label_title || `First: switch on paid promotion in the ${PLATFORM_NAME[p.platform] || p.platform} app`),
         h("ol", { class: "small" }, p.paid_label_steps.map((s) => h("li", {}, s))),
         h("div", { class: "row" },
           p.platform_post_url ? h("a", { class: "btn", href: p.platform_post_url, target: "_blank", rel: "noopener" }, "Open the post") : null,
           h("button", { class: "btn primary", onclick: (ev) =>
             act(ev.currentTarget, "paid_label_on", { post_id: p.id }, "Good. Now copy the link and submit it.") }, "Paid promotion is on")),
         h("div", { class: "small muted", style: "margin-top:6px" }, "Only tap this when the label really shows on the post.")) : null,
-      p.platform_post_url && !p.needs_paid_label ? h("div", { class: "row" },
+      p.platform_post_url && !p.needs_paid_label && !p.refused ? h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: () => navigator.clipboard.writeText(p.platform_post_url).then(() => toast("Link copied", "ok")) }, "Copy post link"),
         h("a", { class: "btn", href: p.campaign_url, target: "_blank", rel: "noopener" }, "Open campaign"),
         h("a", { class: "btn", href: p.platform_post_url, target: "_blank", rel: "noopener" }, "View post")) : null,
       due && p.platform_post_url && !p.needs_paid_label ? h("button", { class: "btn primary", onclick: (ev) =>
         act(ev.currentTarget, "submitted", { post_id: p.id }, "Marked as submitted") }, "Mark submitted") : null,
-      due && !p.platform_post_url ? h("p", { class: "small muted" }, "Waiting for PostPeer to report the public link.") : null,
+      due && !p.platform_post_url ? h("p", { class: "small muted" }, "Waiting for the public link.") : null,
       trackBox(p),
       p.state === "unknown" ? h("div", {}, h("p", { class: "small" },
-        "PostPeer did not confirm this post. Check the account. Only if the video is NOT there:"),
+        `${String(p.account_id).startsWith("yt:") ? "YouTube" : "PostPeer"} did not confirm this post. Check the account. Only if the video is NOT there:`),
         h("button", { class: "btn", onclick: (ev) => confirm("You checked and the post is NOT live?") &&
           act(ev.target, "retry_post", { post_id: p.id, confirmed_not_live: true }, "Will retry") }, "It's not live, retry")) : null,
       p.state === "failed" ? h("div", {}, h("div", { class: "small muted" }, p.error || ""),
@@ -779,6 +787,10 @@ pages.accounts = async (main) => {
     main.append(h("div", { class: "card" }, h("div", { class: "row between" }, h("b", {}, `${a.platform} ${a.username}`),
       h("span", { class: "muted small" }, `${a.posts_24h} posts in 24 h`)),
       h("label", {}, "Audience in US/UK/CA/AU/NZ, % (from the app's analytics)"), pct,
+      a.measured_audience ? h("p", { class: "small" }, `Measured by the bot: ${audienceText(a.measured_audience)}, ` +
+        `${a.measured_audience.clips} ${a.measured_audience.clips === 1 ? "clip" : "clips"}.` +
+        (a.measured_audience.enough ? "" : " Too few views to trust yet.")) : null,
+      a.direct && !a.measured_audience ? h("p", { class: "small muted" }, "The bot shows the real number here about 3 days after the first clip.") : null,
       h("label", {}, "Niche"), niche, h("label", {}, "Max posts per day"), cap,
       h("label", { class: "row" }, on, "Use this account"),
       h("button", { class: "btn primary", onclick: (ev) => act(ev.target, "account", { account_id: a.id,
