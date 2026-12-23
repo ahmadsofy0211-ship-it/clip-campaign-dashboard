@@ -471,22 +471,35 @@ pages.campaigns = async (main) => {
   main.append(head("Campaigns", "Type /check-in in Claude to get new recommendations. Join one, send a picture of its rules, and the bot does the rest."),
     h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign"),
       findCampaigns()));
-  const by = (g) => d.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
-  const suggested = d.filter((c) => c.group === "suggested");
-  const waiting = by("waiting"), active = by("active"), finished = by("finished");
-  if (!d.length) {
-    main.append(h("div", { class: "empty" }, h("b", {}, "No campaigns yet."),
-      "Type /check-in in Claude: the campaigns it recommends show up here."));
-    return;
-  }
-  const note = (text, top) => h("div", { class: "small muted", style: `margin:${top} 0 10px` }, text);
+  // Two programs, kept apart: Reach (Content Rewards) and Vyro (vyro.com). Same cards, own lists and own rating.
   main.append(
-    campaignGroup("section", "h2", "Recommended for you", suggested, suggestedCard),
-    campaignGroup("section", "h2", "Waiting for you", waiting, campaignCard, note("Look at each one, then Start clipping or Skip.", "-6px")),
-    campaignGroup("section", "h2", "Active", active, campaignCard),
-    campaignGroup("details", "summary", "Finished", finished, campaignCard,
-      note("Budget used up, paused or past the end date. No new clips are made for these.", "6px")));
+    programSection("Reach", "Campaigns from Content Rewards. Type /check-in in Claude to get new recommendations.",
+      d.filter((c) => c.program !== "vyro"), false),
+    programSection("Vyro", "MrBeast's clipping platform. The bot reads Vyro's public list by itself. You join in the Vyro app.",
+      d.filter((c) => c.program === "vyro"), true));
 };
+
+function programSection(title, sub, rows, isVyro) {
+  const by = (g) => rows.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
+  const note = (text, top) => h("div", { class: "small muted", style: `margin:${top} 0 10px` }, text);
+  const box = h("section", { class: "prog" }, h("h2", {}, title), h("p", { class: "small muted", style: "margin:2px 0 14px" }, sub));
+  if (!rows.length) {
+    box.append(h("div", { class: "empty" }, h("b", {}, "Nothing here yet."),
+      isVyro ? "The bot reads Vyro's list a few times a day. Open campaigns show up here with a rating."
+        : "Type /check-in in Claude: the campaigns it recommends show up here."));
+    return box;
+  }
+  box.append(
+    campaignGroup("section", "h3", isVyro ? "Open on Vyro now" : "Recommended for you", isVyro ? by("suggested") : rows.filter((c) => c.group === "suggested"),
+      isVyro ? vyroCard : suggestedCard, isVyro ? note("Best rated first. Join one in the Vyro app, then tap I joined.", "-6px") : null),
+    campaignGroup("section", "h3", "Waiting for you", by("waiting"), campaignCard, note("Look at each one, then Start clipping or Skip.", "-6px")),
+    campaignGroup("section", "h3", "Active", by("active"), campaignCard),
+    isVyro ? campaignGroup("details", "summary", "Locked", by("locked"), vyroCard,
+      note("Vyro takes no new clips for these. They can open again.", "6px")) : null,
+    campaignGroup("details", "summary", "Finished", by("finished"), campaignCard,
+      note("Budget used up, paused or past the end date. No new clips are made for these.", "6px")));
+  return box;
+}
 
 // One group of cards with its count, each card with a trash button. An empty group is hidden.
 function campaignGroup(tag, headTag, title, rows, card, note) {
@@ -564,6 +577,23 @@ function suggestedCard(c) {
     campaignFacts(c),
     h("div", { class: "row", style: "gap:6px;margin-top:10px" }, ...platformChips(c)),
     h("div", { class: "actions" }, joinLink(c.url), h("a", { class: "btn", href: `#/campaign/${c.id}` }, "I joined: send the rules")));
+}
+
+// A campaign on Vyro's public list he has not joined: its rating from the public page, then join it in the Vyro app.
+function vyroCard(c) {
+  const v = { label: c.rating_label, rating: c.rating };
+  const why = c.locked ? "Locked: Vyro takes no new clips for it." : (c.rating_label === "bad" ? "Not worth it: " : "") + (c.reason || "");
+  const ends = c.ends ? `Ends ${new Date(c.ends * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : null;
+  return h("div", { class: `card cc${c.locked ? " done" : ""}` },
+    h("div", { class: "cc-top" }, ratingBig(v),
+      h("div", { style: "min-width:0;flex:1" }, h("b", { class: "cc-title" }, c.title),
+        h("div", { class: "small muted" }, [c.org, ends].filter(Boolean).join(" · ")),
+        h("div", { class: `small cc-why ${c.rating_label === "bad" ? "bad" : ""}` }, why))),
+    campaignFacts(c),
+    h("div", { class: "row", style: "gap:6px;margin-top:10px" }, ...platformChips(c)),
+    c.locked ? null : h("div", { class: "actions" },
+      h("a", { class: "btn primary", href: c.url, target: "_blank", rel: "noopener" }, "Open on Vyro"),
+      h("a", { class: "btn", href: `#/campaign/${c.id}` }, "I joined")));
 }
 
 // One card per campaign: the rating first, one line why, then the facts that matter.
@@ -710,6 +740,23 @@ function pictureBox(id) {
 function joinScreen(id, d) {
   const skip = h("button", { class: "btn" }, "Not for me");
   skip.onclick = () => act(skip, "campaign_skip", { campaign_id: id }, "Skipped", () => { location.hash = "#/campaigns"; });
+  if (d.suggested.vyro) {                         // Vyro: the bot already has the public rules; he only joins
+    const joined = h("button", { class: "btn primary" }, "I joined it");
+    joined.onclick = () => act(joined, "campaign_add_link", { link: d.suggested.link }, "Reading the rules…");
+    return [
+      h("h1", {}, d.campaign.title),
+      d.suggested.why ? h("p", { class: "meta", style: "margin-bottom:16px" }, d.suggested.why) : null,
+      h("div", { class: "card" }, h("b", {}, "1. Join it in the Vyro app"),
+        h("div", { class: "small muted", style: "margin-top:4px" }, "Open it, sign in to Vyro and join the campaign there. Check that it is not marked \"Not available in your region\"."),
+        h("div", { class: "actions" }, h("a", { class: "btn primary", href: d.suggested.link, target: "_blank", rel: "noopener" }, "Open on Vyro"), skip)),
+      h("div", { class: "card" }, h("b", {}, "2. Tell the bot"),
+        h("div", { class: "small muted", style: "margin:4px 0 12px" }, "The bot already read this campaign's rules, pay, budget and footage link from Vyro's public page. Tap the button and it gives the campaign a score."),
+        h("div", { class: "actions" }, joined)),
+      h("details", { class: "card" }, h("summary", {}, "The brief says more? Send a picture of it"),
+        h("div", { class: "small muted", style: "margin:8px 0 12px" }, "Only needed when the brief in the Vyro app has rules the public page does not show. A picture also counts as \"I joined\"."),
+        pictureBox(id)),
+    ];
+  }
   return [
     h("h1", {}, d.campaign.title),
     d.suggested.why ? h("p", { class: "meta", style: "margin-bottom:16px" }, d.suggested.why) : null,
@@ -884,7 +931,7 @@ pages.campaign = async (main, id) => {
   const json = h("textarea", { rows: 16, class: "mono" }, r ? JSON.stringify(r.checklist, null, 2) : "");
   main.append(...[
     h("div", { class: "meta", style: "margin-bottom:16px" }, [c.org, c.status].filter(Boolean).join(", ") + ". ",
-      c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener" }, "Content Rewards page") : null),
+      c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener" }, c.program === "vyro" ? "Vyro page" : "Content Rewards page") : null),
     d.renewal ? h("div", { class: "card" }, h("b", {}, "Looks like a renewal of: " + d.renewal.title),
       h("button", { class: "btn", onclick: (ev) => act(ev.target, "rules_reuse", { campaign_id: id, from_campaign_id: d.renewal.campaign_id }, "Rules copied; check them") }, "Reuse its rules")) : null,
     d.watched_pages.some((p) => p.changed) ? h("div", { class: "card" }, pill("Rules page changed", "warn"),

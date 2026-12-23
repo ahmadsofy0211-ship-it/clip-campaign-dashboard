@@ -277,3 +277,9 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 .trash:hover, .trash:focus-visible { background: var(--surface2); color: var(--bad); }
 .trash[data-sure] { background: var(--bad); color: #fff; font-weight: 600; }
 .toast.undo { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+
+/* Campaigns page: two programs (Reach, Vyro), each its own block */
+.prog { margin: 0 0 34px; padding-top: 18px; border-top: 1px solid var(--line, rgba(128,128,128,.25)); }
+.prog:first-of-type { border-top: 0; padding-top: 0; }
+.prog > h2 { margin: 0; font-size: 22px; }
+.prog h3 { margin: 18px 0 10px; font-size: 1rem; }
