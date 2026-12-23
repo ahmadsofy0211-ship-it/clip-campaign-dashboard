@@ -489,7 +489,7 @@ function programSection(title, sub, rows, isVyro) {
         : "Type /check-in in Claude: the campaigns it recommends show up here."));
     return box;
   }
-  box.append(
+  box.append(...[
     campaignGroup("section", "h3", isVyro ? "Open on Vyro now" : "Recommended for you", isVyro ? by("suggested") : rows.filter((c) => c.group === "suggested"),
       isVyro ? vyroCard : suggestedCard, isVyro ? note("Best rated first. Join one in the Vyro app, then tap I joined.", "-6px") : null),
     campaignGroup("section", "h3", "Waiting for you", by("waiting"), campaignCard, note("Look at each one, then Start clipping or Skip.", "-6px")),
@@ -497,7 +497,7 @@ function programSection(title, sub, rows, isVyro) {
     isVyro ? campaignGroup("details", "summary", "Locked", by("locked"), vyroCard,
       note("Vyro takes no new clips for these. They can open again.", "6px")) : null,
     campaignGroup("details", "summary", "Finished", by("finished"), campaignCard,
-      note("Budget used up, paused or past the end date. No new clips are made for these.", "6px")));
+      note("Budget used up, paused or past the end date. No new clips are made for these.", "6px"))].filter(Boolean));
   return box;
 }
 
