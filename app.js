@@ -494,24 +494,26 @@ pages.campaigns = async (main) => {
   const d = await view("campaigns");
   // The bot reads Reach's public list, Claude picks the good ones, and they show up under
   // "Recommended for you". It joins nothing: joining stays Ahmad's own tap on Content Rewards.
-  const checkIn = h("button", { class: "btn", onclick: async (e) => {
+  // Both lists are read once a day by themselves; each button does that read right now.
+  const checkNow = (label, payload, cls) => h("button", { class: cls, onclick: async (e) => {
     const btn = e.currentTarget, text = btn.textContent;
     btn.disabled = true; btn.textContent = "Checking… this takes about a minute";
     try {
-      const res = await command("check_in", {}, 60, true);
+      const res = await command("check_in", payload, 60, true);
       if (res) { toast(res.result.message, res.result.recommended.length ? "ok" : ""); route(); }
     } finally { btn.disabled = false; btn.textContent = text; }
-  } }, "Check for new campaigns");
+  } }, label);
+  const checkIn = checkNow("Check for new campaigns", {}, "btn");
   main.append(head("Campaigns", "Join one, send a picture of its rules, and the bot does the rest."));
   // Two programs, kept apart (Ahmad, 25 Dec 2026: on one long page they looked like one mixed list).
   // A switch at the top; only the chosen program's campaigns are shown, and the choice is remembered.
   const programs = [
     { id: "reach", name: "Reach", from: "Content Rewards", rows: d.filter((c) => c.program !== "vyro"),
-      sub: "Press Check for new campaigns: the bot reads Reach's list and recommends the good ones. You join on Content Rewards.",
+      sub: "The bot reads Reach's list once a day and recommends the good ones. Press Check for new campaigns to do it now. You join on Content Rewards.",
       actions: () => [h("a", { class: "btn primary", href: "#/add" }, "Add campaign"), checkIn, findCampaigns()] },
     { id: "vyro", name: "Vyro", from: "MrBeast's clipping platform", rows: d.filter((c) => c.program === "vyro"),
-      sub: "The bot reads Vyro's public list by itself and rates each campaign. You join in the Vyro app.",
-      actions: () => [] },
+      sub: "The bot reads Vyro's public list once a day and rates each campaign. Press Check Vyro now to do it now. You join in the Vyro app.",
+      actions: () => [checkNow("Check Vyro now", { program: "vyro" }, "btn primary")] },
   ];
   let chosen = localStorage.getItem("ccb_program") === "vyro" ? "vyro" : "reach";
   const tabs = h("div", { class: "prog-tabs", role: "tablist" });
