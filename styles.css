@@ -287,7 +287,19 @@ video { width: 100%; max-height: 70vh; background: #000; border-radius: 12px; as
 .toast.undo { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 
 /* Campaigns page: two programs (Reach, Vyro), each its own block */
-.prog { margin: 0 0 34px; padding-top: 18px; border-top: 1px solid var(--line, rgba(128,128,128,.25)); }
-.prog:first-of-type { border-top: 0; padding-top: 0; }
-.prog > h2 { margin: 0; font-size: 22px; }
+.prog { margin: 0 0 34px; }
 .prog h3 { margin: 18px 0 10px; font-size: 1rem; }
+.prog > section:first-child > h3 { margin-top: 0; }
+/* the switch between the two programs: two big tabs, the chosen one in the accent */
+.prog-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 16px; }
+.prog-tab { appearance: none; font: inherit; color: var(--text2); text-align: left; cursor: pointer; display: grid; gap: 2px;
+  padding: 14px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line);
+  transition: border-color .15s var(--ease), background .15s var(--ease); min-height: 44px; }
+.prog-tab:hover { border-color: var(--line2); }
+.prog-tab.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.prog-name { font: 700 20px var(--display); letter-spacing: -.01em; color: var(--text); }
+.prog-tab.on .prog-name { color: var(--accent); }
+.prog-from { font-size: 12px; color: var(--muted); }
+.prog-count { font-size: 13px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.prog-sub { margin: 0 0 14px; color: var(--text2); font-size: 14px; }
+@media (max-width: 420px) { .prog-tab { padding: 12px; } .prog-name { font-size: 18px; } }

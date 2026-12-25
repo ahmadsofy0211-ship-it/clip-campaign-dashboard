@@ -502,21 +502,49 @@ pages.campaigns = async (main) => {
       if (res) { toast(res.result.message, res.result.recommended.length ? "ok" : ""); route(); }
     } finally { btn.disabled = false; btn.textContent = text; }
   } }, "Check for new campaigns");
-  main.append(head("Campaigns", "Press Check for new campaigns to get recommendations. Join one, send a picture of its rules, and the bot does the rest."),
-    h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign"),
-      checkIn, findCampaigns()));
-  // Two programs, kept apart: Reach (Content Rewards) and Vyro (vyro.com). Same cards, own lists and own rating.
-  main.append(
-    programSection("Reach", "Campaigns from Content Rewards. Press Check for new campaigns to get new recommendations.",
-      d.filter((c) => c.program !== "vyro"), false),
-    programSection("Vyro", "MrBeast's clipping platform. The bot reads Vyro's public list by itself. You join in the Vyro app.",
-      d.filter((c) => c.program === "vyro"), true));
+  main.append(head("Campaigns", "Join one, send a picture of its rules, and the bot does the rest."));
+  // Two programs, kept apart (Ahmad, 25 Dec 2026: on one long page they looked like one mixed list).
+  // A switch at the top; only the chosen program's campaigns are shown, and the choice is remembered.
+  const programs = [
+    { id: "reach", name: "Reach", from: "Content Rewards", rows: d.filter((c) => c.program !== "vyro"),
+      sub: "Press Check for new campaigns: the bot reads Reach's list and recommends the good ones. You join on Content Rewards.",
+      actions: () => [h("a", { class: "btn primary", href: "#/add" }, "Add campaign"), checkIn, findCampaigns()] },
+    { id: "vyro", name: "Vyro", from: "MrBeast's clipping platform", rows: d.filter((c) => c.program === "vyro"),
+      sub: "The bot reads Vyro's public list by itself and rates each campaign. You join in the Vyro app.",
+      actions: () => [] },
+  ];
+  let chosen = localStorage.getItem("ccb_program") === "vyro" ? "vyro" : "reach";
+  const tabs = h("div", { class: "prog-tabs", role: "tablist" });
+  const panel = h("div");
+  const draw = () => {
+    tabs.replaceChildren(...programs.map((p) => h("button", { class: `prog-tab ${p.id === chosen ? "on" : ""}`, role: "tab",
+      "aria-selected": p.id === chosen ? "true" : "false", onclick: () => { chosen = p.id; localStorage.setItem("ccb_program", p.id); draw(); } },
+      h("span", { class: "prog-name" }, p.name), h("span", { class: "prog-from" }, p.from),
+      h("span", { class: "prog-count" }, programSummary(p.rows, p.id === "vyro")))));
+    const p = programs.find((x) => x.id === chosen);
+    const acts = p.actions();
+    // replaceChildren would print a missing part as the word "null": leave such parts out
+    panel.replaceChildren(...[
+      h("p", { class: "prog-sub" }, p.sub),
+      acts.length ? h("div", { class: "actions", style: "margin:0 0 18px" }, ...acts) : null,
+      programSection(p.rows, p.id === "vyro")].filter(Boolean));
+  };
+  draw();
+  main.append(tabs, panel);
 };
 
-function programSection(title, sub, rows, isVyro) {
+// "4 recommended · 1 clipping": what is in a program right now, for its tab.
+function programSummary(rows, isVyro) {
+  const n = (g) => rows.filter((c) => c.group === g).length;
+  const parts = [[n("suggested"), isVyro ? "open now" : "recommended"], [n("waiting"), "waiting for you"], [n("active"), "clipping"]]
+    .filter(([k]) => k).map(([k, word]) => `${k} ${word}`);
+  return parts.length ? parts.join(" · ") : "nothing right now";
+}
+
+function programSection(rows, isVyro) {
   const by = (g) => rows.filter((c) => c.group === g).sort((x, y) => (y.rating ?? -1) - (x.rating ?? -1));
   const note = (text, top) => h("div", { class: "small muted", style: `margin:${top} 0 10px` }, text);
-  const box = h("section", { class: "prog" }, h("h2", {}, title), h("p", { class: "small muted", style: "margin:2px 0 14px" }, sub));
+  const box = h("section", { class: "prog" });
   if (!rows.length) {
     box.append(h("div", { class: "empty" }, h("b", {}, "Nothing here yet."),
       isVyro ? "The bot reads Vyro's list a few times a day. Open campaigns show up here with a rating."
