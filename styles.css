@@ -61,6 +61,12 @@ main > div { animation: rise .35s var(--ease) both; }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 999px; font-size: 11px;
   line-height: 18px; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .badge.urgent { background: var(--bad); color: #fff; }
+/* the website has one page (Campaigns): no tab bar, and the status strip holds PAUSE ALL */
+.hosted .tabs { display: none; }
+.hosted main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+.hosted .brand { white-space: nowrap; flex: none; }
+#top-flags { align-items: center; }
+#top-flags .btn.small { padding: 5px 12px; font-size: 12px; min-height: 0; }
 
 @media (min-width: 960px) {
   #app { display: grid; grid-template-columns: 210px 1fr; grid-template-rows: auto 1fr; min-height: 100dvh; }
@@ -73,6 +79,8 @@ main > div { animation: rise .35s var(--ease) both; }
   .tabs a.on { background: var(--surface2); }
   .tabs a.on::after { top: 10px; bottom: 10px; left: 0; right: auto; width: 3px; height: auto; }
   main { padding: 28px 32px 60px; margin: 0; width: 100%; }
+  .hosted#app, .hosted #app { grid-template-columns: 1fr; }
+  .hosted main { grid-column: 1; max-width: 1100px; margin: 0 auto; }
 }
 
 /* ---------- building blocks ---------- */

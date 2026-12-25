@@ -1,10 +1,16 @@
 // Clip Campaign Bot dashboard. Plain JS, no build step.
-// Reads JSON "views" and sends "commands". The PC worker applies every command with the
+// Reads JSON "views" and sends "commands". The bot applies every command with the
 // normal safety checks; this page never posts anything by itself.
+//
+// The website (hosted) is only for campaigns (Ahmad, 25 Dec 2026): get them, send the rules
+// picture, Start clipping or Skip. The bot edits and posts by itself. The other pages (Today,
+// Clips, Posts, More) only exist on the local dashboard, which is kept for testing.
 "use strict";
 
 const CFG = window.CCB_CONFIG;
 const LOCAL = CFG.MODE === "local";
+const HOSTED_PAGES = ["campaigns", "campaign", "add"];
+const HOME = LOCAL ? "home" : "campaigns";
 let sb = null;
 
 // ---------- helpers ----------
@@ -27,7 +33,7 @@ function h(tag, attrs = {}, ...kids) {
 // himself in his own browser, in a new tab. The bot never logs in there and never opens Whop.
 const FIND_CAMPAIGNS_URL = "https://contentrewards.com/reach";
 const findCampaigns = (cls = "btn") =>
-  h("a", { class: cls, href: FIND_CAMPAIGNS_URL, target: "_blank", rel: "noopener" }, "Get new campaigns");
+  h("a", { class: cls, href: FIND_CAMPAIGNS_URL, target: "_blank", rel: "noopener" }, "Open Content Rewards");
 const money = (v) => v === null || v === undefined ? "-" : "$" + Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const money2 = (v) => "$" + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tokens = (n) => { n = Number(n || 0); return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n); };
@@ -48,7 +54,7 @@ function pill(text, kind = "") { return h("span", { class: `pill ${kind}` }, tex
 // ---------- data layer ----------
 function localToken() {
   const m = location.hash.match(/token=([\w-]+)/);
-  if (m) { localStorage.setItem("ccb_token", m[1]); location.hash = "#/home"; }
+  if (m) { localStorage.setItem("ccb_token", m[1]); location.hash = "#/" + HOME; }
   return localStorage.getItem("ccb_token") || "";
 }
 
@@ -63,13 +69,13 @@ async function view(name, id) {
   const key = id ? `${name}:${id}` : name;
   const { data, error } = await sb.from("ccb_views").select("data, updated_at").eq("key", key).maybeSingle();
   if (error) throw error;
-  if (!data) throw new Error(`No data yet for ${key}. Is the PC worker running?`);
+  if (!data) throw new Error(`No data yet for ${key}. Is the bot running? Check "Bot last seen" at the top.`);
   window.__syncedAt = data.updated_at;
   return data.data;
 }
 
 // wait: how many times to look for the answer (every 4 seconds); 0 = send it and go on
-// quiet: no "Sent to your PC" message, for small taps that already show their result
+// quiet: no "Sent to the bot" message, for small taps that already show their result
 async function command(kind, payload, wait = 45, quiet = false) {
   if (LOCAL) {
     const r = await fetch("/api/command", { method: "POST",
@@ -82,7 +88,7 @@ async function command(kind, payload, wait = 45, quiet = false) {
   const { data, error } = await sb.from("ccb_commands").insert({ kind, payload }).select("id").single();
   if (error) { toast(error.message, "bad"); return null; }
   if (!wait) return { ok: true };
-  if (!quiet) toast("Sent to your PC…");
+  if (!quiet) toast("Sent to the bot…");
   for (let i = 0; i < wait; i++) {
     await new Promise((r) => setTimeout(r, 4000));
     const { data: row } = await sb.from("ccb_commands").select("result").eq("id", data.id).single();
@@ -91,7 +97,7 @@ async function command(kind, payload, wait = 45, quiet = false) {
       return row.result;
     }
   }
-  toast("No answer from your PC. Is it on? Check \"Bot last seen\" at the top.", "bad");
+  toast("No answer from the bot. Check \"Bot last seen\" at the top.", "bad");
   return null;
 }
 
@@ -192,7 +198,7 @@ function systemCard(d) {
         : h("div", { class: "muted small" }, "No alerts yet.")));
 }
 
-// "Bot last seen": the PC writes a small heartbeat row every two minutes (ccb/sync.py).
+// "Bot last seen": the bot writes a small heartbeat row every two minutes (ccb/sync.py).
 // Green while it is fresh; red once the bot has been silent for 5 minutes or more.
 function seenPill() {
   const hb = window.__heartbeat;
@@ -208,11 +214,29 @@ async function refreshSeen() {
     const { data } = await sb.from("ccb_views").select("data").eq("key", "heartbeat").maybeSingle();
     if (data) window.__heartbeat = data.data;
   } catch (e) { /* no internet: keep showing the last known time, it ages by itself */ }
-  const old = $("#seen-pill");
-  if (old) old.replaceWith(seenPill());
+  hostedFlags();
+}
+
+// The website's status strip: Paused, Test mode or Live, Bot last seen, and PAUSE ALL. It reads
+// the heartbeat row, which also says whether the bot is paused and in test mode.
+function hostedFlags() {
+  if (LOCAL) return;
+  const hb = window.__heartbeat || {};
+  const f = $("#top-flags"); f.replaceChildren();
+  if (hb.paused) f.append(pill("Paused", "bad"));
+  if (hb.at) f.append(pill(hb.dry_run ? "Test mode" : "Live", hb.dry_run ? "warn" : "ok"));
+  f.append(seenPill());
+  f.append(h("button", { class: `btn small ${hb.paused ? "primary" : "danger"}`, id: "pause-all", onclick: async (e) => {
+    const value = !hb.paused;
+    await act(e.currentTarget, "setting", { key: "paused", value }, value ? "Everything paused" : "Resumed", async () => {
+      window.__heartbeat = { ...hb, paused: value };   // show it now; the next heartbeat confirms it
+      hostedFlags();
+    });
+  } }, hb.paused ? "Resume" : "PAUSE ALL"));
 }
 
 function topFlags(d) {
+  if (!LOCAL) return hostedFlags();
   const f = $("#top-flags"); f.replaceChildren();
   if (d.paused) f.append(pill("Paused", "bad"));
   f.append(pill(d.dry_run ? "Test mode" : "Live", d.dry_run ? "warn" : "ok"));
@@ -468,12 +492,22 @@ function ratingBig(v) {
 
 pages.campaigns = async (main) => {
   const d = await view("campaigns");
-  main.append(head("Campaigns", "Type /check-in in Claude to get new recommendations. Join one, send a picture of its rules, and the bot does the rest."),
+  // The bot reads Reach's public list, Claude picks the good ones, and they show up under
+  // "Recommended for you". It joins nothing: joining stays Ahmad's own tap on Content Rewards.
+  const checkIn = h("button", { class: "btn", onclick: async (e) => {
+    const btn = e.currentTarget, text = btn.textContent;
+    btn.disabled = true; btn.textContent = "Checking… this takes about a minute";
+    try {
+      const res = await command("check_in", {}, 60, true);
+      if (res) { toast(res.result.message, res.result.recommended.length ? "ok" : ""); route(); }
+    } finally { btn.disabled = false; btn.textContent = text; }
+  } }, "Check for new campaigns");
+  main.append(head("Campaigns", "Press Check for new campaigns to get recommendations. Join one, send a picture of its rules, and the bot does the rest."),
     h("div", { class: "actions", style: "margin:0 0 16px" }, h("a", { class: "btn primary", href: "#/add" }, "Add campaign"),
-      findCampaigns()));
+      checkIn, findCampaigns()));
   // Two programs, kept apart: Reach (Content Rewards) and Vyro (vyro.com). Same cards, own lists and own rating.
   main.append(
-    programSection("Reach", "Campaigns from Content Rewards. Type /check-in in Claude to get new recommendations.",
+    programSection("Reach", "Campaigns from Content Rewards. Press Check for new campaigns to get new recommendations.",
       d.filter((c) => c.program !== "vyro"), false),
     programSection("Vyro", "MrBeast's clipping platform. The bot reads Vyro's public list by itself. You join in the Vyro app.",
       d.filter((c) => c.program === "vyro"), true));
@@ -486,7 +520,7 @@ function programSection(title, sub, rows, isVyro) {
   if (!rows.length) {
     box.append(h("div", { class: "empty" }, h("b", {}, "Nothing here yet."),
       isVyro ? "The bot reads Vyro's list a few times a day. Open campaigns show up here with a rating."
-        : "Type /check-in in Claude: the campaigns it recommends show up here."));
+        : "Press Check for new campaigns: the ones the bot recommends show up here."));
     return box;
   }
   box.append(...[
@@ -718,7 +752,7 @@ function pictureBox(id) {
   const add = (found) => { for (const file of found) if (/^image\//.test(file.type)) files.push({ file, url: URL.createObjectURL(file) }); draw(); };
   pick.onchange = () => { add(pick.files); pick.value = ""; };
   const box = h("div", {}, h("label", { class: "btn pick" }, "Choose pictures", pick), list,
-    h("div", { class: "small muted", style: "margin-top:8px" }, "Several pictures are fine. On your PC you can also copy a screenshot and press Ctrl+V here."),
+    h("div", { class: "small muted", style: "margin-top:8px" }, "Several pictures are fine. On a computer you can also copy a screenshot and press Ctrl+V here."),
     h("div", { class: "actions" }, send));
   const paste = (ev) => {
     if (!document.body.contains(box)) { document.removeEventListener("paste", paste); return; }
@@ -893,10 +927,11 @@ function intakeCard(id, d) {
 }
 
 function footageCard(id) {
-  const link = h("input", { placeholder: "Channel link, video or clip link, Drive link, or a file path on this PC" });
+  const link = h("input", { placeholder: LOCAL ? "Channel link, video or clip link, Drive link, or a file path on this PC"
+    : "Channel link, video or clip link, or Drive link" });
   return h("div", { class: "card" },
     h("label", {}, "Add footage"), link,
-    h("div", { class: "small muted" }, "The bot finds the best moments, picks the good ones and edits them by itself. You approve or reject the finished clips under Clips. From a channel or a long video it takes only short parts, never the whole stream."),
+    h("div", { class: "small muted" }, "The bot finds the best moments, picks the good ones, edits them and posts them by itself. From a channel or a long video it takes only short parts, never the whole stream."),
     h("button", { class: "btn", onclick: (ev) => { if (!link.value.trim()) { toast("Paste a link or path", "bad"); return; }
       act(ev.target, "footage_add", { campaign_id: id, link: link.value.trim() }, "Queued: finding and editing the best moments (a few minutes)"); } },
       "Find moments"));
@@ -1038,7 +1073,8 @@ pages.settings = async (main) => {
 
 // ---------- router ----------
 async function route() {
-  const [, name = "home", id] = (location.hash || "#/home").replace(/^#/, "").split("/");
+  let [, name = HOME, id] = (location.hash || "#/" + HOME).replace(/^#/, "").split("/");
+  if (!LOCAL && !HOSTED_PAGES.includes(name)) { name = HOME; id = undefined; }   // the website is only for campaigns
   const tab = { campaign: "campaigns", add: "campaigns", accounts: "more", results: "more", settings: "more" }[name] || name;
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   const main = $("#main");
@@ -1046,9 +1082,10 @@ async function route() {
   if (!main.firstChild || main.dataset.page !== name) main.replaceChildren(h("div", {}, h("div", { class: "skeleton" }), h("div", { class: "skeleton" })));
   main.dataset.page = name;
   try {
-    await (pages[name] || pages.home)(fresh, id && decodeURIComponent(id));
+    await (pages[name] || pages[HOME])(fresh, id && decodeURIComponent(id));
     main.replaceChildren(fresh);
-    if (name !== "home") view("home").then(topFlags).catch(() => {});
+    if (!LOCAL) hostedFlags();
+    else if (name !== "home") view("home").then(topFlags).catch(() => {});
   } catch (e) {
     main.replaceChildren(h("div", { class: "card" }, h("b", {}, "Could not load this page."), h("div", { class: "muted" }, e.message)));
   }
@@ -1077,6 +1114,7 @@ async function start() {
     });
     return;
   }
+  document.body.classList.add("hosted");     // no tab bar: there is only one page
   $("#app").hidden = false;
   route();
   refreshSeen();
